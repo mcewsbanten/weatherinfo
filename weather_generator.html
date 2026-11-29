@@ -1,0 +1,3767 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BMKG Banten — GIS Prakiraan Cuaca Wilayah (Shapefile &amp; GeoJSON)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Leaflet GIS CSS & JS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+  <!-- shpjs for 100% Client-Side Shapefile (.zip & .shp+.dbf+.prj) Parsing -->
+  <script src="https://unpkg.com/shpjs@latest/dist/shp.js"></script>
+  <!-- docx.js for Client-Side .DOCX Generation -->
+  <script src="https://unpkg.com/docx@8.5.0/build/index.umd.js"></script>
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0f172a;
+      color: #0f172a;
+    }
+    .mono-output {
+      font-family: 'JetBrains Mono', monospace;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+    /* GIS Map Container */
+    #gis-map {
+      width: 100%;
+      height: 100%;
+      min-height: 480px;
+      background: #e2e8f0;
+      z-index: 10;
+    }
+    .cursor-brush {
+      cursor: crosshair !important;
+    }
+    .cursor-box {
+      cursor: cell !important;
+    }
+    /* Clean Leaflet Tooltip & Labels */
+    .kec-label-tooltip {
+      background: rgba(255, 255, 255, 0.85);
+      border: 1px solid rgba(15, 23, 42, 0.2);
+      border-radius: 4px;
+      padding: 1px 4px;
+      font-size: 10px;
+      font-weight: 600;
+      color: #0f172a;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.08);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    .leaflet-tooltip-top:before, .leaflet-tooltip-bottom:before,
+    .leaflet-tooltip-left:before, .leaflet-tooltip-right:before {
+      display: none;
+    }
+    /* Selection Box Overlay */
+    #selection-rect {
+      position: absolute;
+      border: 2px dashed #2563eb;
+      background: rgba(37, 99, 235, 0.16);
+      pointer-events: none;
+      z-index: 600;
+      display: none;
+    }
+    #lasso-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 600;
+    }
+  </style>
+</head>
+<body class="min-h-screen lg:h-screen lg:overflow-hidden flex flex-col bg-slate-100">
+
+  <!-- Top Operational Workstation Header -->
+  <header class="bg-slate-900 text-white shadow-md z-30 border-b border-slate-800 shrink-0">
+    <div class="px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-3">
+        <!-- Logo BMKG -->
+        <div class="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shadow-sm shrink-0 overflow-hidden" title="Badan Meteorologi, Klimatologi, dan Geofisika">
+          <img
+            src="https://www.bmkg.go.id/images/profil/logo-bmkg.png"
+            alt="Logo BMKG"
+            class="w-full h-full object-contain"
+          />
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-sm sm:text-base font-bold tracking-tight">BMKG Banten - Weather Forecast Workstation</h1>
+            <span id="shp-status-badge" class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30">
+              Peta Skematik (Muat SHP Lokal)
+            </span>
+          </div>
+          <p class="text-[11px] text-slate-400 hidden sm:block">Workstation untuk Generate Prakiraan Cuaca Provinsi Banten</p>
+        </div>
+      </div>
+
+      <!-- Hidden Shapefile Input -->
+      <input type="file" id="file-shp-input" multiple accept=".zip,.shp,.dbf,.shx,.prj,.geojson,.json" class="hidden">
+    </div>
+
+    <!-- 3 MAIN FULL-SCREEN NAVIGATION TABS -->
+    <nav class="px-4 py-1.5 bg-slate-950/90 border-t border-slate-800 flex items-center gap-2 overflow-x-auto" aria-label="Menu Utama">
+      <button type="button" data-menu="1" class="main-menu-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer bg-sky-600 text-white shadow-sm">
+        <span class="w-5 h-5 rounded-full bg-white/20 flex items-center justify-center text-[11px]">1</span>
+        <span>PERIODE WAKTU &amp; CUACA UMUM (PETA GIS)</span>
+      </button>
+      <button type="button" data-menu="2" class="main-menu-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white">
+        <span class="w-5 h-5 rounded-full bg-slate-700 flex items-center justify-center text-[11px]">2</span>
+        <span>PARAMETER &amp; PERINGATAN DINI (TABEL 9 WILAYAH)</span>
+      </button>
+      <button type="button" data-menu="3" class="main-menu-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white">
+        <span class="w-5 h-5 rounded-full bg-slate-700 flex items-center justify-center text-[11px]">3</span>
+        <span>OUTPUT (9 BOX SIAP WHATSAPP)</span>
+      </button>
+    </nav>
+  </header>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-[1000] flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Attribute Column Mapper Modal -->
+  <div id="modal-field-mapper" class="hidden fixed inset-0 z-[900] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-xl border border-slate-200 max-w-md w-full p-5">
+      <h3 class="text-base font-bold text-slate-900 mb-1">Pemetaan Kolom Atribut Shapefile (.DBF)</h3>
+      <p class="text-xs text-slate-500 mb-4">Pastikan nama kolom sesuai dengan tabel atribut file Shapefile Kecamatan Banten Anda.</p>
+      <div class="space-y-3 mb-5">
+        <div>
+          <label for="select-col-mfi" class="block text-xs font-semibold text-slate-700 mb-1">Kolom CODE_MFI (7 digit 50xxxxx, opsional)</label>
+          <select id="select-col-mfi" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-slate-50"></select>
+        </div>
+        <div>
+          <label for="select-col-id" class="block text-xs font-semibold text-slate-700 mb-1">Kolom ID Object Kecamatan (4 ribuan)</label>
+          <select id="select-col-id" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-slate-50"></select>
+        </div>
+        <div>
+          <label for="select-col-kec" class="block text-xs font-semibold text-slate-700 mb-1">Kolom Nama Kecamatan</label>
+          <select id="select-col-kec" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-slate-50"></select>
+        </div>
+        <div>
+          <label for="select-col-kab" class="block text-xs font-semibold text-slate-700 mb-1">Kolom Nama Kabupaten / Kota</label>
+          <select id="select-col-kab" class="w-full px-3 py-2 text-sm rounded-xl border border-slate-300 bg-slate-50"></select>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2">
+        <button type="button" id="btn-close-mapper" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold">Tutup</button>
+        <button type="button" id="btn-apply-mapper" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold">Terapkan Kolom</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======================================================================== -->
+  <!-- MENU 1: FULL-SCREEN GIS MAP & PERIODE WAKTU / CUACA UMUM                 -->
+  <!-- ======================================================================== -->
+  <main id="screen-menu-1" class="menu-screen flex-1 flex flex-col lg:flex-row overflow-hidden">
+
+    <!-- EXPANDED GIS MAP PANE (74% Desktop Width, Full Screen Height) -->
+    <div class="w-full lg:w-[74%] h-[64vh] lg:h-full relative flex flex-col border-b lg:border-b-0 lg:border-r border-slate-300 select-none" id="map-dropzone">
+
+      <!-- Left Vertical Collapsible GIS Toolbar (Icon-only by default, expands on Burger click) -->
+      <div id="gis-left-toolbar" class="absolute top-3 left-3 z-[500] flex flex-col items-stretch gap-1 bg-white/95 backdrop-blur-md p-1.5 rounded-2xl shadow-lg border border-slate-200/90 pointer-events-auto transition-all">
+
+        <!-- 1. Burger Toggle (≡) -->
+        <button type="button" id="btn-toggle-gis-sidebar" class="gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Tampilkan / Sembunyikan Keterangan Alat">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+          <span class="gis-sidebar-label hidden text-xs font-bold whitespace-nowrap pr-2">Menu Peta GIS</span>
+        </button>
+
+        <!-- Muat SHP / GeoJSON & Kolom SHP -->
+        <label for="file-shp-input" class="gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl border-2 border-sky-600 text-sky-700 bg-white hover:bg-sky-50 transition cursor-pointer" title="Muat SHP / GeoJSON">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
+          </svg>
+          <span class="gis-sidebar-label hidden text-xs font-bold whitespace-nowrap pr-2">Muat SHP / GeoJSON</span>
+        </label>
+
+        <button type="button" id="btn-field-mapper" class="hidden gis-sidebar-item items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Atur Kolom Atribut Shapefile">
+          <svg class="w-5 h-5 shrink-0 text-slate-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+          <span class="gis-sidebar-label hidden text-xs font-semibold whitespace-nowrap pr-2">Kolom SHP</span>
+        </button>
+
+        <!-- 2. Semua Prov. Banten (Globe Icon + Expandable Filter Dropdown) -->
+        <div class="flex flex-col gap-1">
+          <button type="button" id="btn-sidebar-region" class="gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Wilayah: Semua Prov. Banten (155 Kec)">
+            <svg class="w-5 h-5 shrink-0 text-sky-600" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <circle cx="12" cy="12" r="9" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M3.6 9h16.8M3.6 15h16.8M12 3a14.5 14.5 0 010 18M12 3a14.5 14.5 0 000 18" />
+            </svg>
+            <span id="sidebar-region-text" class="gis-sidebar-label hidden text-xs font-semibold whitespace-nowrap pr-2">Semua Prov. Banten</span>
+          </button>
+          <select id="filter-kabupaten" aria-label="Filter Wilayah Kabupaten/Kota" class="gis-sidebar-label hidden mx-1 mb-1 px-2 py-1.5 text-[11px] font-bold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg border border-slate-300 outline-none cursor-pointer">
+            <option value="ALL" selected>Semua Prov. Banten (155)</option>
+            <option value="Kabupaten Pandeglang">Kab. Pandeglang (35)</option>
+            <option value="Kabupaten Lebak">Kab. Lebak (28)</option>
+            <option value="Kabupaten Serang">Kab. Serang (29)</option>
+            <option value="Kabupaten Tangerang">Kab. Tangerang (29)</option>
+            <option value="Kota Tangerang">Kota Tangerang (13)</option>
+            <option value="Kota Cilegon">Kota Cilegon (8)</option>
+            <option value="Kota Serang">Kota Serang (6)</option>
+            <option value="Kota Tangerang Selatan">Kota Tangsel (7)</option>
+          </select>
+        </div>
+
+        <!-- 3. Batas Kab (Abstract Pond/Boundary Polygon Icon) -->
+        <button type="button" id="btn-toggle-kab-border" class="gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl bg-slate-800 text-white hover:bg-slate-700 transition cursor-pointer" title="Batas Kabupaten/Kota: ON">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 8c2-3 7-3 10-1s5 4 4 7-4 5-8 5-7-2-8-5 0-4 2-6z" />
+          </svg>
+          <span id="sidebar-border-text" class="gis-sidebar-label hidden text-xs font-semibold whitespace-nowrap pr-2">Batas Kab: ON</span>
+        </button>
+
+        <!-- 4. Label Kecamatan Toggle (Default OFF) -->
+        <button type="button" id="btn-toggle-labels" class="gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Label Nama Kecamatan: OFF">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" />
+          </svg>
+          <span id="sidebar-label-text" class="gis-sidebar-label hidden text-xs font-semibold whitespace-nowrap pr-2">Label: OFF</span>
+        </button>
+
+        <!-- Gray Divider Line -->
+        <div class="h-[1px] bg-slate-300 my-1 mx-1"></div>
+
+        <!-- 5. Pilih Area (Selection Cursor Pointer Icon) -->
+        <button type="button" data-tool="brush" class="gis-tool-btn gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl bg-sky-600 text-white shadow-xs transition cursor-pointer" title="Pilih Area (Klik / Sapukan)">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 3l14 9-6.5 1.8L10 20 5 3z" />
+          </svg>
+          <span class="gis-sidebar-label hidden text-xs font-semibold whitespace-nowrap pr-2">Pilih Area</span>
+        </button>
+
+        <!-- 6. Lasso (Pencil Icon) -->
+        <button type="button" data-tool="lasso" class="gis-tool-btn gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Lasso (Gambar Area Bebas)">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+          </svg>
+          <span class="gis-sidebar-label hidden text-xs font-semibold whitespace-nowrap pr-2">Lasso</span>
+        </button>
+
+        <!-- Gray Divider Line -->
+        <div class="h-[1px] bg-slate-300 my-1 mx-1"></div>
+
+        <!-- 7. Download PNG Peta (Clean SHP Polygons + Weather Colors Only) -->
+        <button type="button" id="btn-export-map-png" class="gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-emerald-700 hover:bg-emerald-50 transition cursor-pointer" title="Unduh Gambar PNG SHP Kecamatan &amp; Warna Prakiraan (Periode Aktif)">
+          <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" />
+          </svg>
+          <span class="gis-sidebar-label hidden text-xs font-bold whitespace-nowrap pr-2">Unduh PNG Peta</span>
+        </button>
+      </div>
+
+      <!-- Top-Right Zoom In (+), Zoom Out (-), Geser Peta (Pan) & Lock Zoom Controls -->
+      <div class="absolute top-3 right-3 z-[500] flex flex-col gap-2 pointer-events-auto">
+        <div class="flex flex-col bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/90 overflow-hidden">
+          <button type="button" id="btn-zoom-in" class="w-10 h-10 flex items-center justify-center text-slate-800 hover:bg-slate-100 active:bg-slate-200 font-bold text-lg border-b border-slate-200 transition cursor-pointer" title="Perbesar Peta (+)">
+            +
+          </button>
+          <button type="button" id="btn-zoom-out" class="w-10 h-10 flex items-center justify-center text-slate-800 hover:bg-slate-100 active:bg-slate-200 font-bold text-lg transition cursor-pointer" title="Perkecil Peta (-)">
+            −
+          </button>
+        </div>
+
+        <div class="flex flex-col bg-white/95 backdrop-blur-md rounded-2xl shadow-lg border border-slate-200/90 overflow-hidden">
+          <!-- Geser Peta (5-Finger Open Hand Icon) -->
+          <button type="button" data-tool="pan" class="gis-tool-btn gis-right-tool-btn w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 border-b border-slate-200 transition cursor-pointer" title="Geser Peta">
+            <svg class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="1.9" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M7 11V6.5a1.5 1.5 0 013 0V11m0-4.5V4.5a1.5 1.5 0 013 0V11m0-4.5V5.5a1.5 1.5 0 013 0V11m0-3.5V8a1.5 1.5 0 013 0v5.5a6.5 6.5 0 01-6.5 6.5h-2.1a6 6 0 01-4.8-2.4l-2.3-3.1a1.5 1.5 0 012.2-2L7 14v-3z" />
+            </svg>
+          </button>
+
+          <!-- Lock / Unlock Map View (Zoom & Pan) Toggle -->
+          <button type="button" id="btn-lock-zoom" class="w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 transition cursor-pointer" title="Kunci Zoom &amp; Geser Peta: OFF">
+            <svg id="icon-lock-zoom-open" class="w-5 h-5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+            </svg>
+            <svg id="icon-lock-zoom-closed" class="w-5 h-5 shrink-0 hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Drag-and-Drop File Overlay Prompt -->
+      <div id="drag-overlay" class="hidden absolute inset-4 z-[800] rounded-2xl border-4 border-dashed border-sky-500 bg-slate-900/80 backdrop-blur-xs flex flex-col items-center justify-center text-white pointer-events-none">
+        <svg class="w-14 h-14 text-sky-400 mb-3 animate-bounce" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/></svg>
+        <p class="text-lg font-bold">Lepaskan File Shapefile / GeoJSON di Sini</p>
+        <p class="text-xs text-slate-300 mt-1">Mendukung .zip, atau pilih bersamaan .shp + .dbf + .prj, atau .geojson</p>
+      </div>
+
+      <!-- Leaflet Map Canvas -->
+      <div id="gis-map"></div>
+      <svg id="lasso-svg"><polygon id="lasso-poly" fill="rgba(37, 99, 235, 0.18)" stroke="#2563eb" stroke-width="2" stroke-dasharray="5,5" points=""/></svg>
+
+      <!-- Bottom Floating Weather Brush Palette -->
+      <div class="absolute bottom-3 left-16 right-3 z-[500] pointer-events-none flex flex-col gap-2">
+        <div class="self-start pointer-events-auto px-3 py-1 rounded-full bg-slate-900/85 text-white text-[11px] font-medium shadow flex items-center gap-2">
+          <span id="tool-instruction-text">🖱️ Pilih Area: Klik atau tahan &amp; geser kursor di atas kecamatan</span>
+          <button type="button" id="btn-fit-bounds" class="text-sky-300 hover:text-sky-200 underline font-semibold ml-1 cursor-pointer">Zoom Fit</button>
+        </div>
+
+        <div class="pointer-events-auto bg-white/95 backdrop-blur-md p-2 rounded-2xl shadow-lg border border-slate-200/90 flex flex-wrap items-center gap-1.5" id="gis-brush-dock">
+          <!-- Injected dynamically -->
+        </div>
+      </div>
+    </div>
+
+    <!-- COMPACT RIGHT SIDEBAR (26% Desktop Width): Periode Waktu & Cuaca Umum -->
+    <div class="w-full lg:w-[26%] lg:h-full overflow-y-auto bg-slate-50 p-3.5 flex flex-col gap-3.5">
+      <section class="bg-white rounded-2xl shadow-xs border border-slate-200 p-3.5 flex flex-col gap-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
+            Periode Waktu &amp; Cuaca Umum
+          </h2>
+        </div>
+
+        <!-- 4 Period Tabs (2x2 Grid for spacious readability) -->
+        <div class="grid grid-cols-2 gap-2" id="period-tabs">
+          <button type="button" data-period="pagi" class="period-tab p-2.5 rounded-xl border text-left transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase">Pagi Hari</span>
+              <span id="badge-pagi" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200">0/155</span>
+            </div>
+            <div id="sub-pagi" class="text-[11px] truncate mt-1 opacity-85">Cerah Berawan - Berawan</div>
+          </button>
+
+          <button type="button" data-period="siang" class="period-tab p-2.5 rounded-xl border text-left transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase">Siang Hari</span>
+              <span id="badge-siang" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200">0/155</span>
+            </div>
+            <div id="sub-siang" class="text-[11px] truncate mt-1 opacity-85">Berawan - Hujan Ringan</div>
+          </button>
+
+          <button type="button" data-period="malam" class="period-tab p-2.5 rounded-xl border text-left transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase">Malam Hari</span>
+              <span id="badge-malam" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200">0/155</span>
+            </div>
+            <div id="sub-malam" class="text-[11px] truncate mt-1 opacity-85">Berawan</div>
+          </button>
+
+          <button type="button" data-period="dini" class="period-tab p-2.5 rounded-xl border text-left transition">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold uppercase">Dini Hari</span>
+              <span id="badge-dini" class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200">0/155</span>
+            </div>
+            <div id="sub-dini" class="text-[11px] truncate mt-1 opacity-85">Berawan</div>
+          </button>
+        </div>
+
+        <!-- Completion Progress Indicator -->
+        <div id="period-completion-banner" class="px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold flex items-center justify-between gap-2">
+          <span id="period-completion-text">Belum terisi: 155 kecamatan</span>
+          <span id="period-completion-pct" class="font-bold">0%</span>
+        </div>
+
+        <!-- Cuaca Umum / Default for Active Period -->
+        <div class="bg-slate-50 p-3 rounded-xl border border-slate-200/90 space-y-2.5">
+          <div class="flex items-center justify-between gap-1">
+            <label for="select-baseline" class="block text-xs font-bold text-slate-700">
+              Cuaca Umum (<span id="active-period-name" class="text-indigo-600">Siang hari</span>):
+            </label>
+          </div>
+
+          <!-- Toggle: Seragam 1 Banten vs Per Kabupaten/Kota -->
+          <div class="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-200/80 text-[11px] font-bold">
+            <button type="button" id="btn-baseline-mode-uniform" class="py-1 px-2 rounded-md bg-white text-indigo-700 shadow-xs transition cursor-pointer">
+              🌐 1 Banten Sama
+            </button>
+            <button type="button" id="btn-baseline-mode-perkab" class="py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition cursor-pointer">
+              📍 Per Kab/Kota
+            </button>
+          </div>
+
+          <!-- Uniform Banten Select -->
+          <div id="baseline-uniform-box">
+            <select id="select-baseline" class="w-full px-2.5 py-2 text-xs font-semibold rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-indigo-500">
+              <option value="Cerah">Cerah</option>
+              <option value="Cerah - Cerah Berawan">Cerah - Cerah Berawan</option>
+              <option value="Cerah Berawan">Cerah Berawan</option>
+              <option value="Cerah Berawan - Berawan">Cerah Berawan - Berawan</option>
+              <option value="Berawan">Berawan</option>
+              <option value="Berawan Tebal">Berawan Tebal</option>
+              <option value="Berawan - Hujan Ringan" selected>Berawan - Hujan Ringan</option>
+              <option value="Berawan - Hujan Sedang">Berawan - Hujan Sedang</option>
+              <option value="Hujan Ringan">Hujan Ringan</option>
+              <option value="Hujan Ringan - Sedang">Hujan Ringan - Sedang</option>
+              <option value="Hujan Sedang">Hujan Sedang</option>
+              <option value="Kabut">Kabut</option>
+            </select>
+          </div>
+
+          <!-- Per-Kabupaten/Kota Custom Baseline List -->
+          <div id="baseline-perkab-box" class="hidden space-y-2 max-h-64 overflow-y-auto pr-1">
+            <div class="flex items-center justify-between pb-1 border-b border-slate-200">
+              <span class="text-[10px] font-semibold text-slate-500">Atur cuaca umum tiap Kab/Kota:</span>
+              <button type="button" id="btn-fill-perkab-from-banten" class="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer">
+                Samakan semua
+              </button>
+            </div>
+            <div id="perkab-baseline-list" class="space-y-2">
+              <!-- Populated dynamically for all 8 Kab/Kota -->
+            </div>
+          </div>
+
+          <div class="flex gap-1.5 pt-1">
+            <button type="button" id="btn-copy-prev-period" class="flex-1 text-[11px] font-semibold px-2 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition">
+              📋 Salin Periode Sblmnya
+            </button>
+            <button type="button" id="btn-clear-period" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-rose-50 text-slate-600 hover:text-rose-700 border border-slate-300 text-[11px] font-semibold transition">
+              Reset
+            </button>
+          </div>
+        </div>
+
+        <!-- Summary of Painted Districts on Map -->
+        <div>
+          <h3 class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Ringkasan Daerah Hujan / Khusus:</h3>
+          <div id="painted-summary" class="text-xs text-slate-600 flex flex-wrap gap-1.5"></div>
+        </div>
+      </section>
+
+      <!-- Quick Next-Step Navigation Card -->
+      <div class="mt-auto bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex flex-col gap-2">
+        <p class="text-xs text-indigo-950 font-medium leading-relaxed">
+          Sudah selesai menandai daerah hujan di peta untuk <strong>Pagi, Siang, Malam,</strong> dan <strong>Dini Hari</strong>?
+        </p>
+        <button type="button" data-goto-menu="2" class="w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-xs transition flex items-center justify-center gap-1.5 cursor-pointer">
+          <span>Lanjut ke Menu 2: Tabel Parameter &amp; Peringatan Dini →</span>
+        </button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================================================================== -->
+  <!-- MENU 2: FULL-SCREEN TABEL PARAMETER & PERINGATAN DINI (9 WILAYAH)        -->
+  <!-- ======================================================================== -->
+  <main id="screen-menu-2" class="menu-screen hidden flex-1 overflow-y-auto bg-slate-100 p-4 sm:p-6">
+    <div class="max-w-[1600px] mx-auto flex flex-col gap-4">
+
+      <!-- Global Bulletin Metadata & Quick Bulk Actions -->
+      <div class="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">2. Tabel Parameter Meteorologi &amp; Peringatan Dini (9 Wilayah)</h2>
+          <p class="text-xs text-slate-500">Atur suhu, kelembapan, angin, peringatan dini cuaca, dan peringatan gelombang secara serentak maupun per kabupaten/kota.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
+            <label for="input-date" class="text-xs font-bold text-slate-700">Tanggal:</label>
+            <div class="relative flex items-center">
+              <input type="text" id="input-date-display" placeholder="DD/MM/YYYY" maxlength="10" class="w-28 px-2 py-1 pr-6 text-xs font-semibold rounded-lg border border-slate-300 bg-white outline-none focus:ring-2 focus:ring-sky-500">
+              <button type="button" id="btn-open-date-picker" class="absolute right-1.5 text-slate-500 hover:text-slate-800 cursor-pointer" title="Pilih Tanggal dari Kalender">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="16" y1="2" x2="16" y2="6"></line>
+                  <line x1="8" y1="2" x2="8" y2="6"></line>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+              </button>
+              <input type="date" id="input-date" class="sr-only" tabindex="-1">
+            </div>
+          </div>
+
+          <div class="flex items-center gap-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200">
+            <label for="input-time" class="text-xs font-bold text-slate-700">Jam Rilis:</label>
+            <input type="text" id="input-time" value="06.00 WIB" class="w-24 px-2 py-1 text-xs font-semibold rounded-lg border border-slate-300 bg-white outline-none">
+            <select id="preset-time" aria-label="Preset Jam" class="px-1.5 py-1 text-xs rounded-lg border border-slate-300 bg-slate-100 cursor-pointer">
+              <option value="06.00 WIB">06.00</option>
+              <option value="12.00 WIB">12.00</option>
+              <option value="18.00 WIB">18.00</option>
+            </select>
+          </div>
+
+          <button type="button" id="btn-sync-row0-to-all" class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-xs transition cursor-pointer" title="Salin nilai Suhu, Kelembapan, Kecepatan &amp; Arah Angin dari baris Provinsi Banten ke 8 Kabupaten/Kota di bawahnya">
+            ⬇️ Salin Cuaca Banten
+          </button>
+
+          <button type="button" id="btn-toggle-menu2-preview" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold transition cursor-pointer flex items-center gap-1.5" title="Tampilkan / Sembunyikan 4 Peta Input Prakiraan (Pagi, Siang, Malam, Dini Hari)">
+            <span>🗺️ Tampilkan Input Prakiraan</span>
+          </button>
+
+          <button type="button" data-goto-menu="3" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer">
+            Output Teks →
+          </button>
+        </div>
+      </div>
+
+      <!-- Dedicated Wave Height Input Panel (Above the Table) -->
+      <div class="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 flex flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
+              Kondisi Tinggi Gelombang Perairan Banten
+            </h3>
+            <p class="text-xs text-slate-500">Pilih kategori tinggi gelombang tiap wilayah perairan. Kategori <strong>Sedang (1.25 – 2.5 m)</strong> ke atas otomatis memunculkan Peringatan Dini pada Provinsi Banten &amp; Kabupaten/Kota terkait.</p>
+          </div>
+          <span id="wave-warning-summary-badge" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+            Status Gelombang: Normal
+          </span>
+        </div>
+
+        <div id="waters-wave-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5">
+          <!-- Populated dynamically with the 6 Banten waters -->
+        </div>
+      </div>
+
+      <!-- Collapsible 4-Period Map Preview Panel (Hidden by Default) -->
+      <div id="menu2-map-preview-panel" class="hidden bg-white rounded-2xl shadow-xs border border-sky-200 p-4 flex-col gap-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <span class="w-2.5 h-2.5 rounded-full bg-sky-600"></span>
+              Pratinjau Input Peta Prakiraan (Pagi, Siang, Malam, Dini Hari)
+            </h3>
+            <p class="text-xs text-slate-500">Referensi sebaran cuaca kecamatan untuk membantu penulisan rincian wilayah pada Peringatan Dini.</p>
+          </div>
+          <div id="menu2-preview-legend" class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+            <!-- Populated dynamically -->
+          </div>
+        </div>
+        <div id="menu2-4maps-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <!-- Populated dynamically with 4 compact canvases -->
+        </div>
+      </div>
+
+      <!-- Full-Width Responsive Parameter Matrix Table -->
+      <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse min-w-[1020px]">
+            <thead>
+              <tr class="bg-slate-900 text-white text-[11px] uppercase tracking-wider">
+                <th class="py-3 px-3 font-bold border-r border-slate-700 w-[215px]">Wilayah (Provinsi / Kab / Kota)</th>
+                <th class="py-3 px-2 font-bold border-r border-slate-700 text-center w-[120px]">Range Suhu (°C)</th>
+                <th class="py-3 px-2 font-bold border-r border-slate-700 text-center w-[120px]">Kelembapan (%)</th>
+                <th class="py-3 px-2 font-bold border-r border-slate-700 text-center w-[130px]">Kec. Angin (km/j)</th>
+                <th class="py-3 px-2 font-bold border-r border-slate-700 text-center w-[200px]">Range Arah Angin</th>
+                <th class="py-3 px-3 font-bold">Teks Peringatan Dini (Otomatis / Edit)</th>
+              </tr>
+            </thead>
+            <tbody id="params-table-body" class="divide-y divide-slate-200 text-xs">
+              <!-- Populated dynamically with 9 rows -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- ======================================================================== -->
+  <!-- MENU 3: FULL-SCREEN OUTPUT (9 BOX SIAP COPY & PASTE KE WHATSAPP)         -->
+  <!-- ======================================================================== -->
+  <main id="screen-menu-3" class="menu-screen hidden flex-1 overflow-y-auto bg-slate-100 p-4 sm:p-6">
+    <div class="max-w-[1600px] mx-auto flex flex-col gap-4">
+
+      <!-- Output Action Header Bar -->
+      <div class="bg-white rounded-2xl shadow-xs border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-base font-bold text-slate-900">3. Output Prakiraan Cuaca (9 Box Siap WhatsApp)</h2>
+          <p class="text-xs text-slate-500">Klik tombol <strong>Salin WA</strong> di pojok kanan atas masing-masing kotak untuk langsung menempelkan ke grup/kontak WhatsApp.</p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btn-toggle-siang-label" class="px-3 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-xs font-bold transition cursor-pointer" title="Ubah label periode siang pada output teks &amp; DOCX">
+            Label Siang: Siang Hari
+          </button>
+          <button type="button" id="btn-toggle-banten-fmt" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer" title="Ubah format daftar kecamatan khusus box Provinsi Banten">
+            Format Banten: Kecamatan Pilihan
+          </button>
+          <button type="button" id="btn-download-csv-kec" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold shadow-xs transition cursor-pointer" title="Unduh data cuaca per kecamatan format CSV BMKG (code_mfi;id kecamatan;YYYY-MM-DD HH:00:00;kode cuaca;)">
+            📊 Unduh CSV Kecamatan
+          </button>
+          <button type="button" id="btn-download-docx-all" class="px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold shadow-xs transition cursor-pointer" title="Unduh 9 file Word (.docx) terpisah dengan format DDMMYYYY_(nama daerah).docx">
+            📄 Unduh 9 File (.DOCX)
+          </button>
+        </div>
+      </div>
+
+      <!-- 9 Cards Grid (1 Provinsi Banten + 8 Kabupaten/Kota) -->
+      <div id="output-9-grid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-6">
+        <!-- Populated dynamically with 9 WhatsApp-ready cards -->
+      </div>
+    </div>
+  </main>
+
+  <script>
+    /**
+     * ============================================================================
+     * 1. WEATHER BRUSH DEFINITIONS & METEOROLOGICAL COLOR PALETTE
+     * ============================================================================
+     */
+    const WEATHER_PALETTES = {
+      1: [
+        { id: "Cerah", label: "Cerah", color: "#3b9eff", textColor: "#ffffff", icon: "☀️" },
+        { id: "Cerah Berawan", label: "Cerah Berawan", color: "#f3f4f6", textColor: "#0f172a", icon: "⛅" },
+        { id: "Berawan", label: "Berawan", color: "#c2c5c8", textColor: "#0f172a", icon: "☁️" },
+        { id: "Berawan Tebal", label: "Berawan Tebal", color: "#8e9296", textColor: "#ffffff", icon: "🌥️" },
+        { id: "Kabut", label: "Kabut", color: "#7dd3fc", textColor: "#0f172a", icon: "🌫️" },
+        { id: "Hujan Ringan", label: "Hujan Ringan", color: "#22c55e", textColor: "#ffffff", icon: "🌦️" },
+        { id: "Hujan Sedang", label: "Hujan Sedang", color: "#facc15", textColor: "#0f172a", icon: "🌧️" },
+        { id: "Hujan Lebat", label: "Hujan Lebat", color: "#f97316", textColor: "#ffffff", icon: "⛈️" },
+        { id: "Hujan Petir", label: "Hujan Petir", color: "#dc2626", textColor: "#ffffff", icon: "⚡" }
+      ],
+      2: [
+        { id: "Cerah", label: "Cerah", color: "#3b9eff", textColor: "#ffffff", icon: "☀️" },
+        { id: "Cerah Berawan", label: "Cerah Berawan", color: "#f3f4f6", textColor: "#0f172a", icon: "⛅" },
+        { id: "Berawan", label: "Berawan", color: "#c2c5c8", textColor: "#0f172a", icon: "☁️" },
+        { id: "Berawan Tebal", label: "Berawan Tebal", color: "#8e9296", textColor: "#ffffff", icon: "🌥️" },
+        { id: "Kabut", label: "Kabut", color: "#fde699", textColor: "#0f172a", icon: "🌫️" },
+        { id: "Hujan Ringan", label: "Hujan Ringan", color: "#6ee774", textColor: "#0f172a", icon: "🌦️" },
+        { id: "Hujan Sedang", label: "Hujan Sedang", color: "#058a09", textColor: "#ffffff", icon: "🌧️" },
+        { id: "Hujan Lebat", label: "Hujan Lebat", color: "#003f03", textColor: "#ffffff", icon: "⛈️" },
+        { id: "Hujan Petir", label: "Hujan Petir", color: "#ff2a00", textColor: "#ffffff", icon: "⚡" }
+      ]
+    };
+
+    function getActiveBrushes() {
+      const pid = (typeof state !== "undefined" && state.activePalette) ? state.activePalette : 1;
+      return WEATHER_PALETTES[pid] || WEATHER_PALETTES[1];
+    }
+
+    function getBrushById(id) {
+      return getActiveBrushes().find(b => b.id === id) || null;
+    }
+
+    // Significance hierarchy (higher index = more significant weather phenomenon)
+    const WEATHER_SIGNIFICANCE_RANK = {
+      "Cerah": 1,
+      "Cerah Berawan": 2,
+      "Berawan": 3,
+      "Berawan Tebal": 4,
+      "Kabut": 5,
+      "Hujan Ringan": 6,
+      "Hujan Sedang": 7,
+      "Hujan Lebat": 8,
+      "Hujan Petir": 9
+    };
+
+    // Conditions already implicitly represented by each Cuaca Umum range
+    const BASELINE_COVERED_CONDITIONS = {
+      "Cerah": new Set(["Cerah"]),
+      "Cerah - Cerah Berawan": new Set(["Cerah", "Cerah Berawan"]),
+      "Cerah Berawan": new Set(["Cerah", "Cerah Berawan"]),
+      "Cerah Berawan - Berawan": new Set(["Cerah", "Cerah Berawan", "Berawan"]),
+      "Berawan": new Set(["Cerah", "Cerah Berawan", "Berawan"]),
+      "Berawan Tebal": new Set(["Cerah", "Cerah Berawan", "Berawan", "Berawan Tebal"]),
+      "Berawan - Hujan Ringan": new Set(["Cerah", "Cerah Berawan", "Berawan", "Berawan Tebal", "Hujan Ringan"]),
+      "Berawan - Hujan Sedang": new Set(["Cerah", "Cerah Berawan", "Berawan", "Berawan Tebal", "Hujan Ringan", "Hujan Sedang"]),
+      "Hujan Ringan": new Set(["Cerah", "Cerah Berawan", "Berawan", "Berawan Tebal", "Hujan Ringan"]),
+      "Hujan Ringan - Sedang": new Set(["Cerah", "Cerah Berawan", "Berawan", "Berawan Tebal", "Hujan Ringan", "Hujan Sedang"]),
+      "Hujan Sedang": new Set(["Cerah", "Cerah Berawan", "Berawan", "Berawan Tebal", "Hujan Ringan", "Hujan Sedang"]),
+      "Kabut": new Set(["Cerah", "Cerah Berawan", "Berawan", "Kabut"])
+    };
+
+    function isConditionCoveredByBaseline(cond, baseline) {
+      const coveredSet = BASELINE_COVERED_CONDITIONS[baseline];
+      if (coveredSet) return coveredSet.has(cond);
+      return cond === baseline;
+    }
+
+    function sortConditionsBySignificance(entries) {
+      return entries.sort((a, b) => {
+        const rankA = WEATHER_SIGNIFICANCE_RANK[a[0]] || 0;
+        const rankB = WEATHER_SIGNIFICANCE_RANK[b[0]] || 0;
+        return rankB - rankA;
+      });
+    }
+
+    const WEATHER_BMKG_CODES = {
+      "Cerah": 0,
+      "Cerah Berawan": 1,
+      "Berawan": 2,
+      "Berawan Tebal": 3,
+      "Kabut": 10,
+      "Hujan Ringan": 61,
+      "Hujan Sedang": 62,
+      "Hujan Lebat": 63,
+      "Hujan Petir": 95
+    };
+
+    const PERIOD_CSV_HOURS = {
+      pagi: "00:00:00",
+      siang: "06:00:00",
+      malam: "12:00:00",
+      dini: "18:00:00"
+    };
+
+    const PERIOD_META = {
+      pagi: { label: "Pagi hari", short: "Pagi", prev: null },
+      siang: { label: "Siang hari", short: "Siang", prev: "pagi" },
+      malam: { label: "Malam hari", short: "Malam", prev: "siang" },
+      dini: { label: "Dini hari", short: "Dini Hari", prev: "malam" }
+    };
+
+    function getPeriodDisplayLabel(periodKey) {
+      if (periodKey === "siang") {
+        const mode = (typeof state !== "undefined" && state.siangLabelMode) ? state.siangLabelMode : "siang";
+        return mode === "siang_sore" ? "Siang/Sore hari" : "Siang hari";
+      }
+      return PERIOD_META[periodKey].label;
+    }
+
+    const BULAN_ID = [
+      "Januari", "Februari", "Maret", "April", "Mei", "Juni",
+      "Juli", "Agustus", "September", "Oktober", "November", "Desember"
+    ];
+
+    const WIND_DIRECTIONS = [
+      "Utara", "Timur Laut", "Timur", "Tenggara",
+      "Selatan", "Barat Daya", "Barat", "Barat Laut"
+    ];
+
+    const BANTEN_WATERS = [
+      "Perairan Selatan Lebak",
+      "Perairan Selatan Pandeglang",
+      "Selat Sunda Barat Pandeglang",
+      "Selat Sunda bagian Utara",
+      "Perairan Utara Serang",
+      "Perairan Utara Tangerang"
+    ];
+
+    const REGION_WATERS_MAPPING = {
+      "ALL": [...BANTEN_WATERS],
+      "Kabupaten Lebak": ["Perairan Selatan Lebak"],
+      "Kabupaten Pandeglang": ["Perairan Selatan Pandeglang", "Selat Sunda Barat Pandeglang"],
+      "Kabupaten Serang": ["Selat Sunda bagian Utara", "Perairan Utara Serang"],
+      "Kota Cilegon": ["Selat Sunda bagian Utara"],
+      "Kota Serang": ["Perairan Utara Serang"],
+      "Kabupaten Tangerang": ["Perairan Utara Tangerang"],
+      "Kota Tangerang": [],
+      "Kota Tangerang Selatan": []
+    };
+
+    const WAVE_HEIGHT_OPTIONS = [
+      {
+        id: "TENANG",
+        label: "Tenang (0.0 – 0.5 m)",
+        text: "0.0 – 0.5 m (Tenang)",
+        isWarning: false,
+        dotColor: "#3b82f6",
+        cardStyle: "background-color: #eff6ff; border-color: #93c5fd; color: #1e3a8a;"
+      },
+      {
+        id: "RENDAH",
+        label: "Rendah (0.5 – 1.25 m)",
+        text: "0.5 – 1.25 m (Rendah)",
+        isWarning: false,
+        dotColor: "#22c55e",
+        cardStyle: "background-color: #f0fdf4; border-color: #86efac; color: #14532d;"
+      },
+      {
+        id: "SEDANG",
+        label: "Sedang (1.25 – 2.5 m)",
+        text: "1.25 – 2.5 m (Sedang)",
+        isWarning: true,
+        dotColor: "#eab308",
+        cardStyle: "background-color: #fefce8; border-color: #fde047; color: #713f12;"
+      },
+      {
+        id: "TINGGI",
+        label: "Tinggi (2.5 – 4.0 m)",
+        text: "2.5 – 4.0 m (Tinggi)",
+        isWarning: true,
+        dotColor: "#f97316",
+        cardStyle: "background-color: #fff7ed; border-color: #fdba74; color: #7c2d12;"
+      },
+      {
+        id: "SANGAT_TINGGI",
+        label: "Sangat Tinggi (4.0 – 6.0 m)",
+        text: "4.0 – 6.0 m (Sangat Tinggi)",
+        isWarning: true,
+        dotColor: "#ef4444",
+        cardStyle: "background-color: #fef2f2; border-color: #fca5a5; color: #7f1d1d;"
+      },
+      {
+        id: "EKSTREM",
+        label: "Ekstrem (6.0 – 9.0 m)",
+        text: "6.0 – 9.0 m (Ekstrem)",
+        isWarning: true,
+        dotColor: "#d946ef",
+        cardStyle: "background-color: #fdf4ff; border-color: #f0abfc; color: #701a75;"
+      }
+    ];
+
+    const WAVE_OPTION_MAP = Object.fromEntries(WAVE_HEIGHT_OPTIONS.map(o => [o.id, o]));
+
+    function formatIndonesianDate(isoDateStr) {
+      if (!isoDateStr) return "";
+      const parts = isoDateStr.split("-");
+      if (parts.length !== 3) return isoDateStr;
+      const year = parts[0];
+      const monthIdx = parseInt(parts[1], 10) - 1;
+      const dayNum = parseInt(parts[2], 10);
+      const day = isNaN(dayNum) ? parts[2] : String(dayNum).padStart(2, "0");
+      return `${day} ${BULAN_ID[monthIdx] || parts[1]} ${year}`;
+    }
+
+    function isoToSlashDDMMYYYY(isoDateStr) {
+      if (!isoDateStr) return "";
+      const parts = isoDateStr.split("-");
+      if (parts.length !== 3) return isoDateStr;
+      return `${parts[2].padStart(2, "0")}/${parts[1].padStart(2, "0")}/${parts[0]}`;
+    }
+
+    function slashDDMMYYYYToIso(slashStr) {
+      const m = String(slashStr || "").trim().match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+      if (!m) return null;
+      const dd = parseInt(m[1], 10);
+      const mm = parseInt(m[2], 10);
+      const yyyy = parseInt(m[3], 10);
+      if (mm < 1 || mm > 12 || dd < 1 || dd > 31) return null;
+      const dt = new Date(yyyy, mm - 1, dd);
+      if (dt.getFullYear() !== yyyy || dt.getMonth() !== mm - 1 || dt.getDate() !== dd) return null;
+      return `${String(yyyy).padStart(4, "0")}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
+    }
+
+    const ALL_9_REGIONS = [
+      "ALL",
+      "Kota Serang",
+      "Kota Cilegon",
+      "Kabupaten Serang",
+      "Kabupaten Pandeglang",
+      "Kabupaten Lebak",
+      "Kabupaten Tangerang",
+      "Kota Tangerang",
+      "Kota Tangerang Selatan"
+    ];
+
+    const KAB_KOTA_LIST = ALL_9_REGIONS.filter(r => r !== "ALL");
+
+    const BASELINE_WEATHER_OPTIONS = [
+      "Cerah",
+      "Cerah - Cerah Berawan",
+      "Cerah Berawan",
+      "Cerah Berawan - Berawan",
+      "Berawan",
+      "Berawan Tebal",
+      "Berawan - Hujan Ringan",
+      "Berawan - Hujan Sedang",
+      "Hujan Ringan",
+      "Hujan Ringan - Sedang",
+      "Hujan Sedang",
+      "Kabut"
+    ];
+
+    // Default initial key districts (Kecamatan Pilihan) per Kabupaten/Kota for Banten bulletin
+    const DEFAULT_SELECTED_KEY_KECAMATAN = {
+      "Kota Serang": ["Serang", "Taktakan"],
+      "Kota Cilegon": ["Pulomerak", "Cilegon"],
+      "Kabupaten Serang": ["Cinangka", "Padarincang", "Cikeusal", "Jawilan", "Cikande", "Kragilan", "Anyar", "Bojonegara", "Pulo Ampel", "Tanara"],
+      "Kabupaten Pandeglang": ["Sumur", "Cibaliung", "Cikeusik", "Panimbang", "Pandeglang", "Mandalawangi", "Carita", "Labuan", "Angsana", "Saketi"],
+      "Kabupaten Lebak": ["Malingping", "Wanasalam", "Bayah", "Cibeber", "Gunungkencana", "Bojongmanik", "Leuwidamar", "Muncang", "Sobang", "Lebakgedong", "Sajira", "Rangkasbitung"],
+      "Kabupaten Tangerang": ["Tigaraksa", "Curug", "Cisauk", "Pasar Kemis", "Sindang Jaya", "Balaraja", "Kresek", "Kronjo", "Mauk", "Sepatan", "Pakuhaji", "Teluknaga"],
+      "Kota Tangerang": ["Ciledug", "Tangerang", "Benda"],
+      "Kota Tangerang Selatan": ["Serpong", "Ciputat", "Pondok Aren"]
+    };
+
+    // Master CODE_MFI lookup from Database_Kecamatan_CH.xlsx (7-digit 50xxxxx codes)
+    const KECAMATAN_CODE_MFI_MAP = {
+      // Kabupaten Pandeglang (5011xxx)
+      "Kabupaten Pandeglang|Sumur": "5011001",
+      "Kabupaten Pandeglang|Cimanggu": "5011002",
+      "Kabupaten Pandeglang|Cibaliung": "5011003",
+      "Kabupaten Pandeglang|Cibitung": "5011004",
+      "Kabupaten Pandeglang|Cikeusik": "5011005",
+      "Kabupaten Pandeglang|Cigeulis": "5011006",
+      "Kabupaten Pandeglang|Panimbang": "5011007",
+      "Kabupaten Pandeglang|Sobang": "5011008",
+      "Kabupaten Pandeglang|Munjul": "5011009",
+      "Kabupaten Pandeglang|Angsana": "5011010",
+      "Kabupaten Pandeglang|Sindangresmi": "5011011",
+      "Kabupaten Pandeglang|Picung": "5011012",
+      "Kabupaten Pandeglang|Bojong": "5011013",
+      "Kabupaten Pandeglang|Saketi": "5011014",
+      "Kabupaten Pandeglang|Cisata": "5011015",
+      "Kabupaten Pandeglang|Pagelaran": "5011016",
+      "Kabupaten Pandeglang|Patia": "5011017",
+      "Kabupaten Pandeglang|Sukaresmi": "5011018",
+      "Kabupaten Pandeglang|Labuan": "5011019",
+      "Kabupaten Pandeglang|Carita": "5011020",
+      "Kabupaten Pandeglang|Jiput": "5011021",
+      "Kabupaten Pandeglang|Cikedal": "5011022",
+      "Kabupaten Pandeglang|Menes": "5011023",
+      "Kabupaten Pandeglang|Pulosari": "5011024",
+      "Kabupaten Pandeglang|Mandalawangi": "5011025",
+      "Kabupaten Pandeglang|Cimanuk": "5011026",
+      "Kabupaten Pandeglang|Cipeucang": "5011027",
+      "Kabupaten Pandeglang|Banjar": "5011028",
+      "Kabupaten Pandeglang|Kaduhejo": "5011029",
+      "Kabupaten Pandeglang|Mekarjaya": "5011030",
+      "Kabupaten Pandeglang|Pandeglang": "5011031",
+      "Kabupaten Pandeglang|Majasari": "5011032",
+      "Kabupaten Pandeglang|Cadasari": "5011033",
+      "Kabupaten Pandeglang|Karang Tanjung": "5011034",
+      "Kabupaten Pandeglang|Koroncong": "5011035",
+
+      // Kabupaten Lebak (5012xxx)
+      "Kabupaten Lebak|Malingping": "5012001",
+      "Kabupaten Lebak|Wanasalam": "5012002",
+      "Kabupaten Lebak|Panggarangan": "5012003",
+      "Kabupaten Lebak|Cihara": "5012004",
+      "Kabupaten Lebak|Bayah": "5012005",
+      "Kabupaten Lebak|Cilograng": "5012006",
+      "Kabupaten Lebak|Cibeber": "5012007",
+      "Kabupaten Lebak|Cijaku": "5012008",
+      "Kabupaten Lebak|Cigemblong": "5012009",
+      "Kabupaten Lebak|Banjarsari": "5012010",
+      "Kabupaten Lebak|Cileles": "5012011",
+      "Kabupaten Lebak|Gunungkencana": "5012012",
+      "Kabupaten Lebak|Bojongmanik": "5012013",
+      "Kabupaten Lebak|Cirinten": "5012014",
+      "Kabupaten Lebak|Leuwidamar": "5012015",
+      "Kabupaten Lebak|Muncang": "5012016",
+      "Kabupaten Lebak|Sobang": "5012017",
+      "Kabupaten Lebak|Cipanas": "5012018",
+      "Kabupaten Lebak|Lebakgedong": "5012019",
+      "Kabupaten Lebak|Sajira": "5012020",
+      "Kabupaten Lebak|Cimarga": "5012021",
+      "Kabupaten Lebak|Cikulur": "5012022",
+      "Kabupaten Lebak|Warunggunung": "5012023",
+      "Kabupaten Lebak|Cibadak": "5012024",
+      "Kabupaten Lebak|Rangkasbitung": "5012025",
+      "Kabupaten Lebak|Kalanganyar": "5012026",
+      "Kabupaten Lebak|Maja": "5012027",
+      "Kabupaten Lebak|Curugbitung": "5012028",
+
+      // Kabupaten Tangerang (5013xxx)
+      "Kabupaten Tangerang|Cisoka": "5013001",
+      "Kabupaten Tangerang|Solear": "5013002",
+      "Kabupaten Tangerang|Tigaraksa": "5013003",
+      "Kabupaten Tangerang|Jambe": "5013004",
+      "Kabupaten Tangerang|Cikupa": "5013005",
+      "Kabupaten Tangerang|Panongan": "5013006",
+      "Kabupaten Tangerang|Curug": "5013007",
+      "Kabupaten Tangerang|Kelapa Dua": "5013008",
+      "Kabupaten Tangerang|Legok": "5013009",
+      "Kabupaten Tangerang|Pagedangan": "5013010",
+      "Kabupaten Tangerang|Cisauk": "5013011",
+      "Kabupaten Tangerang|Pasar Kemis": "5013012",
+      "Kabupaten Tangerang|Sindang Jaya": "5013013",
+      "Kabupaten Tangerang|Balaraja": "5013014",
+      "Kabupaten Tangerang|Jayanti": "5013015",
+      "Kabupaten Tangerang|Sukamulya": "5013016",
+      "Kabupaten Tangerang|Kresek": "5013017",
+      "Kabupaten Tangerang|Gunung Kaler": "5013018",
+      "Kabupaten Tangerang|Kronjo": "5013019",
+      "Kabupaten Tangerang|Mekar Baru": "5013020",
+      "Kabupaten Tangerang|Mauk": "5013021",
+      "Kabupaten Tangerang|Kemiri": "5013022",
+      "Kabupaten Tangerang|Sukadiri": "5013023",
+      "Kabupaten Tangerang|Rajeg": "5013024",
+      "Kabupaten Tangerang|Sepatan": "5013025",
+      "Kabupaten Tangerang|Sepatan Timur": "5013026",
+      "Kabupaten Tangerang|Pakuhaji": "5013027",
+      "Kabupaten Tangerang|Teluknaga": "5013028",
+      "Kabupaten Tangerang|Kosambi": "5013029",
+
+      // Kabupaten Serang (5014xxx)
+      "Kabupaten Serang|Cinangka": "5014001",
+      "Kabupaten Serang|Padarincang": "5014002",
+      "Kabupaten Serang|Ciomas": "5014003",
+      "Kabupaten Serang|Pabuaran": "5014004",
+      "Kabupaten Serang|Gunungsari": "5014005",
+      "Kabupaten Serang|Baros": "5014006",
+      "Kabupaten Serang|Petir": "5014007",
+      "Kabupaten Serang|Tunjung Teja": "5014008",
+      "Kabupaten Serang|Cikeusal": "5014009",
+      "Kabupaten Serang|Pamarayan": "5014010",
+      "Kabupaten Serang|Bandung": "5014011",
+      "Kabupaten Serang|Jawilan": "5014012",
+      "Kabupaten Serang|Kopo": "5014013",
+      "Kabupaten Serang|Cikande": "5014014",
+      "Kabupaten Serang|Kibin": "5014015",
+      "Kabupaten Serang|Kragilan": "5014016",
+      "Kabupaten Serang|Waringinkurung": "5014017",
+      "Kabupaten Serang|Mancak": "5014018",
+      "Kabupaten Serang|Anyar": "5014019",
+      "Kabupaten Serang|Bojonegara": "5014020",
+      "Kabupaten Serang|Pulo Ampel": "5014021",
+      "Kabupaten Serang|Kramatwatu": "5014022",
+      "Kabupaten Serang|Ciruas": "5014023",
+      "Kabupaten Serang|Lebak Wangi": "5014024",
+      "Kabupaten Serang|Pontang": "5014025",
+      "Kabupaten Serang|Tirtayasa": "5014026",
+      "Kabupaten Serang|Tanara": "5014027",
+      "Kabupaten Serang|Carenang": "5014028",
+      "Kabupaten Serang|Binuang": "5014029",
+
+      // Kota Tangerang (5015xxx)
+      "Kota Tangerang|Ciledug": "5015001",
+      "Kota Tangerang|Larangan": "5015002",
+      "Kota Tangerang|Karang Tengah": "5015003",
+      "Kota Tangerang|Cipondoh": "5015004",
+      "Kota Tangerang|Pinang": "5015005",
+      "Kota Tangerang|Tangerang": "5015006",
+      "Kota Tangerang|Karawaci": "5015007",
+      "Kota Tangerang|Jatiuwung": "5015008",
+      "Kota Tangerang|Cibodas": "5015009",
+      "Kota Tangerang|Periuk": "5015010",
+      "Kota Tangerang|Batuceper": "5015011",
+      "Kota Tangerang|Neglasari": "5015012",
+      "Kota Tangerang|Benda": "5015013",
+
+      // Kota Cilegon (5016xxx)
+      "Kota Cilegon|Ciwandan": "5016001",
+      "Kota Cilegon|Citangkil": "5016002",
+      "Kota Cilegon|Pulomerak": "5016003",
+      "Kota Cilegon|Purwakarta": "5016004",
+      "Kota Cilegon|Grogol": "5016005",
+      "Kota Cilegon|Cilegon": "5016006",
+      "Kota Cilegon|Jombang": "5016007",
+      "Kota Cilegon|Cibeber": "5016008",
+
+      // Kota Serang (5017xxx)
+      "Kota Serang|Curug": "5017001",
+      "Kota Serang|Walantaka": "5017002",
+      "Kota Serang|Cipocok Jaya": "5017003",
+      "Kota Serang|Serang": "5017004",
+      "Kota Serang|Taktakan": "5017005",
+      "Kota Serang|Kasemen": "5017006",
+
+      // Kota Tangerang Selatan (5018xxx)
+      "Kota Tangerang Selatan|Setu": "5018001",
+      "Kota Tangerang Selatan|Serpong": "5018002",
+      "Kota Tangerang Selatan|Pamulang": "5018003",
+      "Kota Tangerang Selatan|Ciputat": "5018004",
+      "Kota Tangerang Selatan|Ciputat Timur": "5018005",
+      "Kota Tangerang Selatan|Pondok Aren": "5018006",
+      "Kota Tangerang Selatan|Serpong Utara": "5018007"
+    };
+
+    const NORMALIZED_MFI_LOOKUP = Object.fromEntries(
+      Object.entries(KECAMATAN_CODE_MFI_MAP).map(([k, v]) => {
+        const [kab, kec] = k.split("|");
+        return [`${kab}|${kec.toLowerCase().replace(/\s+/g, "")}`, v];
+      })
+    );
+
+    function getFeatureCodeMfi(feature) {
+      const p = feature.properties || {};
+      if (state.colMfi && state.colMfi !== "__LOOKUP__" && p[state.colMfi] !== undefined && p[state.colMfi] !== null && String(p[state.colMfi]).trim() !== "") {
+        return String(p[state.colMfi]).trim();
+      }
+      const directCode = p.CODE_MFI ?? p.KODE_MFI ?? p.MFI_CODE ?? p.KD_MFI;
+      if (directCode !== undefined && directCode !== null && String(directCode).trim() !== "") {
+        return String(directCode).trim();
+      }
+      const kab = getFeatureKabName(feature);
+      const kecNorm = getFeatureKecName(feature).toLowerCase().replace(/\s+/g, "");
+      return NORMALIZED_MFI_LOOKUP[`${kab}|${kecNorm}`] || "";
+    }
+
+    const REGION_SHORT_NAMES = {
+      "ALL": "Prov. Banten",
+      "Kabupaten Pandeglang": "Kab. Pandeglang",
+      "Kabupaten Lebak": "Kab. Lebak",
+      "Kabupaten Serang": "Kab. Serang",
+      "Kabupaten Tangerang": "Kab. Tangerang",
+      "Kota Tangerang": "Kota Tangerang",
+      "Kota Cilegon": "Kota Cilegon",
+      "Kota Serang": "Kota Serang",
+      "Kota Tangerang Selatan": "Kota Tangerang Selatan"
+    };
+
+    const REGION_PRESETS = {
+      "ALL": {
+        boldName: "Provinsi Banten",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Provinsi Banten"
+      },
+      "Kabupaten Pandeglang": {
+        boldName: "Kabupaten Pandeglang",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kab. Pandeglang"
+      },
+      "Kabupaten Lebak": {
+        boldName: "Kabupaten Lebak",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kab. Lebak"
+      },
+      "Kabupaten Serang": {
+        boldName: "Kabupaten Serang",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kab. Serang"
+      },
+      "Kabupaten Tangerang": {
+        boldName: "Kabupaten Tangerang",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kab. Tangerang"
+      },
+      "Kota Tangerang": {
+        boldName: "Kota Tangerang",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kota Tangerang"
+      },
+      "Kota Cilegon": {
+        boldName: "Kota Cilegon",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kota Cilegon"
+      },
+      "Kota Serang": {
+        boldName: "Kota Serang",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kota Serang"
+      },
+      "Kota Tangerang Selatan": {
+        boldName: "Kota Tangerang Selatan",
+        suffix: "dan sekitarnya",
+        rainArea: "wilayah Kota Tangerang Selatan"
+      }
+    };
+
+    function formatIndonesianList(items) {
+      if (!items || items.length === 0) return "";
+      if (items.length === 1) return items[0];
+      if (items.length === 2) return `${items[0]} dan ${items[1]}`;
+      return `${items.slice(0, -1).join(", ")}, dan ${items[items.length - 1]}`;
+    }
+
+    function regionHasSignificantRain(regionKey) {
+      const heavyConds = new Set(["Hujan Sedang", "Hujan Lebat", "Hujan Petir"]);
+      const periods = ["pagi", "siang", "malam", "dini"];
+
+      for (const pKey of periods) {
+        const pMap = state.assignments[pKey] || {};
+        if (state.geojson && state.geojson.features) {
+          for (const feature of state.geojson.features) {
+            const kab = getFeatureKabName(feature);
+            if (regionKey !== "ALL" && kab !== regionKey) continue;
+            const uid = feature.properties._uid;
+            const cond = pMap[uid] || getEffectiveBaseline(pKey, kab);
+            if (heavyConds.has(cond)) return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function regionHasStrongWind(regionKey) {
+      if (regionKey === "ALL") {
+        return KAB_KOTA_LIST.some(k => regionHasStrongWind(k));
+      }
+      const p = state.regionParams && state.regionParams[regionKey];
+      if (!p) return false;
+      const maxW = parseFloat(p.windMax);
+      return !isNaN(maxW) && maxW >= 45;
+    }
+
+    function computeCombinedWindRange(kabs) {
+      const covered = new Array(8).fill(false);
+      let anyValid = false;
+
+      for (const kab of kabs) {
+        const kp = state.regionParams && state.regionParams[kab];
+        if (!kp) continue;
+        const iFrom = WIND_DIRECTIONS.indexOf(kp.windDirFrom);
+        const iTo = WIND_DIRECTIONS.indexOf(kp.windDirTo);
+        if (iFrom === -1 || iTo === -1) continue;
+        anyValid = true;
+        let idx = iFrom;
+        while (true) {
+          covered[idx] = true;
+          if (idx === iTo) break;
+          idx = (idx + 1) % 8;
+        }
+      }
+
+      if (!anyValid) return { from: "Timur Laut", to: "Tenggara" };
+      const count = covered.filter(Boolean).length;
+      if (count === 8) return { from: "Utara", to: "Barat Laut" };
+
+      // Find the longest contiguous gap of uncovered directions; the arc starts right after it
+      let bestGapLen = -1;
+      let bestGapEnd = 0;
+      for (let start = 0; start < 8; start++) {
+        if (!covered[start]) {
+          let len = 0;
+          while (len < 8 && !covered[(start + len) % 8]) len++;
+          if (len > bestGapLen) {
+            bestGapLen = len;
+            bestGapEnd = (start + len - 1) % 8;
+          }
+        }
+      }
+
+      const arcStart = (bestGapEnd + 1) % 8;
+      const arcEnd = (arcStart + count - 1) % 8;
+      return {
+        from: WIND_DIRECTIONS[arcStart],
+        to: WIND_DIRECTIONS[arcEnd]
+      };
+    }
+
+    function getRegionActiveWaveWarnings(regionKey) {
+      let mappedWaters = [];
+      let waveHeights = {};
+      try {
+        mappedWaters = REGION_WATERS_MAPPING[regionKey] || [];
+        waveHeights = (state && state.waterWaveHeights) ? state.waterWaveHeights : {};
+      } catch (e) {
+        return [];
+      }
+
+      const watersByCat = new Map();
+      for (const water of mappedWaters) {
+        const catId = waveHeights[water] || "RENDAH";
+        const opt = WAVE_OPTION_MAP[catId];
+        if (opt && opt.isWarning) {
+          if (!watersByCat.has(catId)) watersByCat.set(catId, []);
+          watersByCat.get(catId).push(water);
+        }
+      }
+
+      if (watersByCat.size === 0) return [];
+      const orderedCats = WAVE_HEIGHT_OPTIONS
+        .map(o => o.id)
+        .filter(catId => watersByCat.has(catId));
+
+      const segments = [];
+      for (const catId of orderedCats) {
+        const waters = watersByCat.get(catId);
+        const opt = WAVE_OPTION_MAP[catId];
+        segments.push(`potensi tinggi gelombang ${opt.text} di ${formatIndonesianList(waters)}`);
+      }
+      return [`*Waspada* ${segments.join(", serta ")};`];
+    }
+
+    function getCustomKabWarningArea(kab, isStrongWind = false) {
+      const defaultLabel = (REGION_PRESETS[kab] || REGION_PRESETS["ALL"]).rainArea;
+      const kp = state.regionParams && state.regionParams[kab];
+      if (!kp || !kp.warningText) return defaultLabel;
+
+      const lines = kp.warningText.split("\n");
+      for (const line of lines) {
+        const isRainLine = /hujan sedang hingga lebat/i.test(line);
+        const isWindLine = /potensi angin kencang/i.test(line);
+        if ((!isStrongWind && isRainLine) || (isStrongWind && isWindLine)) {
+          const match = line.match(/\bdi\s+(wilayah\s+[^;\n]+|[^;\n]+)/i);
+          if (match && match[1]) {
+            return match[1].replace(/[;.]+$/, "").trim();
+          }
+        }
+      }
+      return defaultLabel;
+    }
+
+    function preserveEditedWarningLines(regionKey, warnRainLightning, warnStrongWind, waveLines) {
+      const param = state.regionParams && state.regionParams[regionKey];
+      const existingText = (param && param.warningText) ? param.warningText.trim() : "";
+
+      // If no manual edit has been made yet, build cleanly from defaults
+      if (!param || !param.warningManualEdited || !existingText || /^nil\.?$/i.test(existingText)) {
+        return buildDefaultWarningText(regionKey, warnRainLightning, warnStrongWind, waveLines);
+      }
+
+      const rawLines = existingText.split("\n").map(l => l.trim()).filter(Boolean);
+      const rainIdx = rawLines.findIndex(l => /hujan sedang hingga lebat/i.test(l));
+      const windIdx = rawLines.findIndex(l => /potensi angin kencang/i.test(l));
+
+      // Keep custom lines that aren't rain, strong wind, or wave height lines
+      const keptLines = [];
+      for (const line of rawLines) {
+        const isRain = /hujan sedang hingga lebat/i.test(line);
+        const isWind = /potensi angin kencang/i.test(line);
+        const isWave = /potensi tinggi gelombang/i.test(line);
+
+        if (isRain) {
+          if (warnRainLightning) keptLines.push(line.replace(/[;.]+$/, ";"));
+        } else if (isWind) {
+          if (warnStrongWind) keptLines.push(line.replace(/[;.]+$/, ";"));
+        } else if (!isWave) {
+          keptLines.push(line.replace(/[;.]+$/, ";"));
+        }
+      }
+
+      // If rain warning is active and wasn't already in existingText, prepend it
+      if (warnRainLightning && rainIdx === -1) {
+        const areaText = getWarningAreaLabel(regionKey, false);
+        keptLines.unshift(`*Waspada* potensi hujan sedang hingga lebat yang dapat disertai kilat/petir dan angin kencang di ${areaText};`);
+      }
+
+      // If strong wind warning is active and wasn't already in existingText, insert right after rain (or at top)
+      if (warnStrongWind && windIdx === -1) {
+        const areaText = getWarningAreaLabel(regionKey, true);
+        const newWindLine = `*Waspada* potensi angin kencang di ${areaText};`;
+        const currentRainPos = keptLines.findIndex(l => /hujan sedang hingga lebat/i.test(l));
+        if (currentRainPos !== -1) {
+          keptLines.splice(currentRainPos + 1, 0, newWindLine);
+        } else {
+          keptLines.unshift(newWindLine);
+        }
+      }
+
+      // Append active wave height warning lines
+      if (waveLines && waveLines.length > 0) {
+        for (const wl of waveLines) {
+          keptLines.push(wl.replace(/[;.]+$/, ";"));
+        }
+      }
+
+      if (keptLines.length === 0) return "NIL.";
+      const lastIdx = keptLines.length - 1;
+      keptLines[lastIdx] = keptLines[lastIdx].replace(/;$/, ".");
+      return keptLines.join("\n");
+    }
+
+    function getWarningAreaLabel(regionKey, isStrongWind = false) {
+      if (regionKey !== "ALL") {
+        const preset = REGION_PRESETS[regionKey] || REGION_PRESETS["ALL"];
+        return preset.rainArea;
+      }
+      const matchingAreas = [];
+      for (const kab of KAB_KOTA_LIST) {
+        const kp = state.regionParams && state.regionParams[kab];
+        if (!kp) continue;
+        if (isStrongWind ? kp.warnStrongWind : kp.warnRainLightning) {
+          const customArea = getCustomKabWarningArea(kab, isStrongWind).replace(/^wilayah\s+/i, "");
+          matchingAreas.push(customArea);
+        }
+      }
+      if (matchingAreas.length > 0) {
+        return `wilayah ${formatIndonesianList(matchingAreas)}`;
+      }
+      return "wilayah Provinsi Banten";
+    }
+
+    function clampParamInput(field, rawValue) {
+      const num = parseInt(String(rawValue).replace(/\D/g, ""), 10);
+      if (isNaN(num)) return rawValue;
+      if (field === "tempMin" || field === "tempMax") {
+        return String(Math.min(40, Math.max(16, num)));
+      }
+      if (field === "rhMin" || field === "rhMax") {
+        const clamped = Math.min(100, Math.max(0, num));
+        return clamped < 10 ? String(clamped).padStart(2, "0") : String(clamped);
+      }
+      if (field === "windMin" || field === "windMax") {
+        const clamped = Math.min(60, Math.max(0, num));
+        return clamped < 10 ? String(clamped).padStart(2, "0") : String(clamped);
+      }
+      return rawValue;
+    }
+
+    function buildDefaultWarningText(regionKey, warnRainLightning, warnStrongWind, waveLines) {
+      const lines = [];
+
+      if (warnRainLightning) {
+        const areaText = getWarningAreaLabel(regionKey, false);
+        lines.push(`*Waspada* potensi hujan sedang hingga lebat yang dapat disertai kilat/petir dan angin kencang di ${areaText};`);
+      }
+      if (warnStrongWind) {
+        const areaText = getWarningAreaLabel(regionKey, true);
+        lines.push(`*Waspada* potensi angin kencang di ${areaText};`);
+      }
+
+      if (waveLines && waveLines.length > 0) {
+        lines.push(...waveLines);
+      }
+
+      if (lines.length === 0) return "NIL.";
+      const lastIdx = lines.length - 1;
+      lines[lastIdx] = lines[lastIdx].replace(/;$/, ".");
+      return lines.join("\n");
+    }
+
+    function createDefaultRegionParam(regionKey) {
+      const hasRain = typeof state !== "undefined" && state.geojson ? regionHasSignificantRain(regionKey) : false;
+      const warnRainLightning = hasRain;
+      const warnStrongWind = false;
+      const waveLines = getRegionActiveWaveWarnings(regionKey);
+      return {
+        tempMin: "23",
+        tempMax: "33",
+        rhMin: "60",
+        rhMax: "95",
+        windDirFrom: "Timur Laut",
+        windDirTo: "Tenggara",
+        windMin: "05",
+        windMax: "35",
+        warnRainLightning,
+        warnStrongWind,
+        warningText: buildDefaultWarningText(regionKey, warnRainLightning, warnStrongWind, waveLines),
+        warningManualEdited: false,
+        bantenManualRangeEdited: false,
+        bantenManualWindDirEdited: false
+      };
+    }
+
+    function initAllRegionParams() {
+      const map = {};
+      for (const rKey of ALL_9_REGIONS) {
+        map[rKey] = createDefaultRegionParam(rKey);
+      }
+      return map;
+    }
+
+    /**
+     * ============================================================================
+     * 2. COMPLETE 155 KECAMATAN MASTER DATASET & SCHEMATIC FALLBACK
+     * ============================================================================
+     */
+    const BANTEN_DISTRICTS_MASTER = {
+      "Kabupaten Pandeglang": {
+        center: [-6.55, 105.78],
+        districts: [
+          "Sumur", "Cimanggu", "Cibaliung", "Cibitung", "Cikeusik", "Cigeulis", "Panimbang", "Sobang",
+          "Munjul", "Angsana", "Sindangresmi", "Picung", "Bojong", "Saketi", "Cisata", "Pagelaran",
+          "Patia", "Sukaresmi", "Labuan", "Carita", "Jiput", "Cikedal", "Menes", "Pulosari",
+          "Mandalawangi", "Cimanuk", "Cipeucang", "Banjar", "Kaduhejo", "Mekarjaya", "Pandeglang",
+          "Majasari", "Cadasari", "Karang Tanjung", "Koroncong"
+        ]
+      },
+      "Kabupaten Lebak": {
+        center: [-6.62, 106.22],
+        districts: [
+          "Malingping", "Wanasalam", "Panggarangan", "Cihara", "Bayah", "Cilograng", "Cibeber", "Cijaku",
+          "Cigemblong", "Banjarsari", "Cileles", "Gunungkencana", "Bojongmanik", "Cirinten", "Leuwidamar",
+          "Muncang", "Sobang", "Cipanas", "Lebakgedong", "Sajira", "Cimarga", "Cikulur", "Warunggunung",
+          "Cibadak", "Rangkasbitung", "Kalanganyar", "Maja", "Curugbitung"
+        ]
+      },
+      "Kabupaten Serang": {
+        center: [-6.15, 106.15],
+        districts: [
+          "Cinangka", "Padarincang", "Ciomas", "Pabuaran", "Gunungsari", "Baros", "Petir", "Tunjung Teja",
+          "Cikeusal", "Pamarayan", "Bandung", "Jawilan", "Kopo", "Cikande", "Kibin", "Kragilan",
+          "Waringinkurung", "Mancak", "Anyar", "Bojonegara", "Pulo Ampel", "Kramatwatu", "Ciruas",
+          "Lebak Wangi", "Pontang", "Tirtayasa", "Tanara", "Carenang", "Binuang"
+        ]
+      },
+      "Kabupaten Tangerang": {
+        center: [-6.18, 106.52],
+        districts: [
+          "Cisoka", "Solear", "Tigaraksa", "Jambe", "Cikupa", "Panongan", "Curug", "Kelapa Dua",
+          "Legok", "Pagedangan", "Cisauk", "Pasar Kemis", "Sindang Jaya", "Balaraja", "Jayanti",
+          "Sukamulya", "Kresek", "Gunung Kaler", "Kronjo", "Mekar Baru", "Mauk", "Kemiri", "Sukadiri",
+          "Rajeg", "Sepatan", "Sepatan Timur", "Pakuhaji", "Teluknaga", "Kosambi"
+        ]
+      },
+      "Kota Tangerang": {
+        center: [-6.178, 106.63],
+        districts: [
+          "Ciledug", "Larangan", "Karang Tengah", "Cipondoh", "Pinang", "Tangerang", "Karawaci",
+          "Jatiuwung", "Cibodas", "Periuk", "Batuceper", "Neglasari", "Benda"
+        ]
+      },
+      "Kota Cilegon": {
+        center: [-6.002, 106.01],
+        districts: [
+          "Ciwandan", "Citangkil", "Pulomerak", "Purwakarta", "Grogol", "Cilegon", "Jombang", "Cibeber"
+        ]
+      },
+      "Kota Serang": {
+        center: [-6.115, 106.155],
+        districts: [
+          "Curug", "Walantaka", "Cipocok Jaya", "Serang", "Taktakan", "Kasemen"
+        ]
+      },
+      "Kota Tangerang Selatan": {
+        center: [-6.288, 106.71],
+        districts: [
+          "Setu", "Serpong", "Pamulang", "Ciputat", "Ciputat Timur", "Pondok Aren", "Serpong Utara"
+        ]
+      }
+    };
+
+    function generateSchematicGeoJSON() {
+      const features = [];
+      let idxCounter = 0;
+
+      for (const [kabName, info] of Object.entries(BANTEN_DISTRICTS_MASTER)) {
+        const list = info.districts;
+        const cols = Math.ceil(Math.sqrt(list.length));
+        const isKota = kabName.startsWith("Kota");
+        const cellW = isKota ? 0.022 : 0.068;
+        const cellH = isKota ? 0.018 : 0.056;
+        const startLng = info.center[1] - (cols * cellW) / 2;
+        const startLat = info.center[0] + (Math.ceil(list.length / cols) * cellH) / 2;
+
+        list.forEach((kecName, i) => {
+          const r = Math.floor(i / cols);
+          const c = i % cols;
+          const x0 = startLng + c * cellW;
+          const x1 = x0 + cellW * 0.94;
+          const y0 = startLat - r * cellH;
+          const y1 = y0 - cellH * 0.94;
+
+          features.push({
+            type: "Feature",
+            properties: {
+              _uid: `kec_${idxCounter++}`,
+              WADMKC: kecName,
+              WADMKK: kabName
+            },
+            geometry: {
+              type: "Polygon",
+              coordinates: [[
+                [x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]
+              ]]
+            }
+          });
+        });
+      }
+
+      return {
+        type: "FeatureCollection",
+        features
+      };
+    }
+
+    /**
+     * ============================================================================
+     * 3. APPLICATION STATE & INDEXEDDB SHAPEFILE CACHE
+     * ============================================================================
+     */
+    const state = {
+      activeMenu: 1,
+      activePeriod: "pagi",
+      activePalette: 1, // 1: Hijau-Kuning-Oranye-Merah & Kabut Biru (Default) | 2: WW BMKG
+      showMenu2MapPreview: false,
+      siangLabelMode: "siang", // "siang" ("Siang hari") | "siang_sore" ("Siang/Sore hari")
+      activeBrush: "Hujan Sedang",
+      activeTool: "brush", // brush (Pilih Area) | lasso | pan
+      zoomLocked: false,
+      gisSidebarExpanded: false,
+      filterKab: "ALL",
+      showKabBorder: true,
+      showLabels: false,
+      bantenFormatMode: "pilihan", // "pilihan" | "perkab" | "semua"
+      customOutputTexts: {},
+      editingOutputCards: {},
+      selectedKeyKecamatan: Object.fromEntries(
+        Object.entries(DEFAULT_SELECTED_KEY_KECAMATAN).map(([k, v]) => [k, [...v]])
+      ),
+      colMfi: "__LOOKUP__",
+      colId: "OBJECTID",
+      colKec: "WADMKC",
+      colKab: "WADMKK",
+      geojson: null,
+      assignments: {
+        pagi: {},
+        siang: {},
+        malam: {},
+        dini: {}
+      },
+      baselines: {
+        pagi: "Cerah Berawan - Berawan",
+        siang: "Berawan - Hujan Ringan",
+        malam: "Berawan",
+        dini: "Berawan"
+      },
+      baselineMode: {
+        pagi: "uniform",
+        siang: "uniform",
+        malam: "uniform",
+        dini: "uniform"
+      },
+      perKabBaselines: {
+        pagi: {},
+        siang: {},
+        malam: {},
+        dini: {}
+      },
+      waterWaveHeights: {
+        "Perairan Selatan Lebak": "RENDAH",
+        "Perairan Selatan Pandeglang": "RENDAH",
+        "Selat Sunda Barat Pandeglang": "RENDAH",
+        "Selat Sunda bagian Utara": "RENDAH",
+        "Perairan Utara Serang": "TENANG",
+        "Perairan Utara Tangerang": "TENANG"
+      },
+      regionParams: {},
+      dateStr: new Date().toISOString().split("T")[0],
+      timeStr: "06.00 WIB"
+    };
+
+    state.regionParams = initAllRegionParams();
+
+    function getEffectiveBaseline(periodKey, kabName) {
+      if (state.baselineMode[periodKey] === "perkab" && kabName && kabName !== "ALL") {
+        return state.perKabBaselines[periodKey][kabName] || state.baselines[periodKey];
+      }
+      return state.baselines[periodKey];
+    }
+
+    function normalizeKabName(raw) {
+      if (!raw) return "Lainnya";
+      const s = String(raw).trim();
+      const lower = s.toLowerCase();
+      if (lower.includes("pandeglang")) return "Kabupaten Pandeglang";
+      if (lower.includes("lebak")) return "Kabupaten Lebak";
+      if (lower.includes("tangerang selatan") || lower.includes("tangsel")) return "Kota Tangerang Selatan";
+      if (lower.includes("cilegon")) return "Kota Cilegon";
+      if (lower.includes("kota serang") || lower === "serang (kota)") return "Kota Serang";
+      if (lower.includes("kota tangerang") || lower === "tangerang (kota)") return "Kota Tangerang";
+      if (lower.includes("serang")) return "Kabupaten Serang";
+      if (lower.includes("tangerang")) return "Kabupaten Tangerang";
+      return s;
+    }
+
+    function getFeatureKecName(feature) {
+      const p = feature.properties || {};
+      return String(p[state.colKec] || p.WADMKC || p.KECAMATAN || p.NAMOBJ || p.NAME_3 || p.name || "Kecamatan").trim();
+    }
+
+    function getFeatureKecId(feature, fallbackIdx = 0) {
+      const p = feature.properties || {};
+      const candidate = p[state.colId] ?? p.OBJECTID ?? p.ID_KEC ?? p.ID ?? p.FID ?? p.KODE_KEC ?? p.KD_KEC;
+      if (candidate !== undefined && candidate !== null && String(candidate).trim() !== "") {
+        return String(candidate).trim();
+      }
+      return String(4001 + fallbackIdx);
+    }
+
+    function getFeatureKabName(feature) {
+      const p = feature.properties || {};
+      const raw = p[state.colKab] || p.WADMKK || p.KABUPATEN || p.KAB_KOTA || p.NAME_2 || "";
+      return normalizeKabName(raw);
+    }
+
+    // IndexedDB helpers for persisting uploaded Shapefile/GeoJSON across sessions
+    const IDB_NAME = "bmkg_banten_gis_db";
+    const IDB_STORE = "shapefiles";
+
+    function openGisDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          req.result.createObjectStore(IDB_STORE);
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function saveShapefileToIDB(payload) {
+      try {
+        const db = await openGisDB();
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).put(payload, "banten_kecamatan");
+      } catch (err) {
+        console.warn("IndexedDB save skipped:", err);
+      }
+    }
+
+    async function loadShapefileFromIDB() {
+      try {
+        const db = await openGisDB();
+        return await new Promise((resolve) => {
+          const tx = db.transaction(IDB_STORE, "readonly");
+          const req = tx.objectStore(IDB_STORE).get("banten_kecamatan");
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+      } catch (err) {
+        return null;
+      }
+    }
+
+    async function tryLoadHostedBoundaryFromRepo() {
+      const candidates = [
+        { url: "./banten_kecamatan.geojson", type: "json" },
+        { url: "./banten_kecamatan.json", type: "json" },
+        { url: "./banten_kecamatan.zip", type: "zip" }
+      ];
+
+      for (const item of candidates) {
+        try {
+          const resp = await fetch(item.url, { cache: "no-cache" });
+          if (!resp.ok) continue;
+
+          let parsedGeo = null;
+          if (item.type === "json") {
+            parsedGeo = await resp.json();
+          } else if (item.type === "zip") {
+            const buf = await resp.arrayBuffer();
+            parsedGeo = await shp(buf);
+          }
+
+          if (parsedGeo) {
+            const fc = normalizeLoadedGeoJSON(parsedGeo);
+            detectAttributeColumns(fc.features);
+            return {
+              geojson: fc,
+              fileName: item.url.replace("./", "")
+            };
+          }
+        } catch (err) {
+          // Ignore missing candidate and try the next one
+        }
+      }
+      return null;
+    }
+
+    async function clearShapefileIDB() {
+      try {
+        const db = await openGisDB();
+        const tx = db.transaction(IDB_STORE, "readwrite");
+        tx.objectStore(IDB_STORE).delete("banten_kecamatan");
+      } catch (err) {
+        console.warn(err);
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 4. LEAFLET GIS MAP ENGINE (CANVAS RENDERER + TOPOLOGICAL KABUPATEN BORDER)
+     * ============================================================================
+     */
+    let map = null;
+    let baseLayers = {};
+    let activeBaseLayer = null;
+    let kecGeoJsonLayer = null;
+    let kabBorderLayer = null;
+    let layerByUid = new Map();
+    let isPainting = false;
+
+    function showToast(msg, type = "info") {
+      const container = document.getElementById("toast-container");
+      if (!container) return;
+      const el = document.createElement("div");
+      const bg = type === "success" ? "bg-emerald-700" : type === "warn" ? "bg-amber-600" : "bg-slate-900";
+      el.className = `${bg} text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow-lg border border-white/15 transition-all`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = "0";
+        setTimeout(() => el.remove(), 250);
+      }, 2800);
+    }
+
+    function initMap() {
+      map = L.map("gis-map", {
+        center: [-6.35, 106.15],
+        zoom: 9,
+        preferCanvas: true,
+        zoomControl: false,
+        zoomAnimation: false,
+        fadeAnimation: false,
+        markerZoomAnimation: false
+      });
+
+      baseLayers = {
+        blank: L.layerGroup()
+      };
+
+      activeBaseLayer = baseLayers.blank.addTo(map);
+      setupSelectionInteractions();
+    }
+
+    function getPolygonStyle(feature) {
+      const uid = feature.properties._uid;
+      const assigned = state.assignments[state.activePeriod][uid];
+      const brush = assigned ? getBrushById(assigned) : null;
+
+      return {
+        fillColor: brush ? brush.color : "#ffffff",
+        fillOpacity: brush ? 0.78 : 0.35,
+        color: "#475569",
+        weight: 0.9,
+        opacity: 0.75
+      };
+    }
+
+    function buildKabupatenBoundaryGeoJSON(geojson) {
+      const edgeCounts = new Map();
+      const edgeCoords = new Map();
+
+      function processRing(ring, kab) {
+        for (let i = 0; i < ring.length - 1; i++) {
+          const p1 = ring[i];
+          const p2 = ring[i + 1];
+          const k1 = `${p1[0].toFixed(5)},${p1[1].toFixed(5)}`;
+          const k2 = `${p2[0].toFixed(5)},${p2[1].toFixed(5)}`;
+          if (k1 === k2) continue;
+          const edgeKey = k1 < k2 ? `${kab}|${k1}|${k2}` : `${kab}|${k2}|${k1}`;
+          edgeCounts.set(edgeKey, (edgeCounts.get(edgeKey) || 0) + 1);
+          if (!edgeCoords.has(edgeKey)) {
+            edgeCoords.set(edgeKey, [p1, p2]);
+          }
+        }
+      }
+
+      for (const f of geojson.features) {
+        const kab = getFeatureKabName(f);
+        const geom = f.geometry;
+        if (!geom) continue;
+        if (geom.type === "Polygon") {
+          geom.coordinates.forEach(ring => processRing(ring, kab));
+        } else if (geom.type === "MultiPolygon") {
+          geom.coordinates.forEach(poly => poly.forEach(ring => processRing(ring, kab)));
+        }
+      }
+
+      const lines = [];
+      for (const [edgeKey, count] of edgeCounts.entries()) {
+        if (count === 1) {
+          lines.push(edgeCoords.get(edgeKey));
+        }
+      }
+
+      return {
+        type: "Feature",
+        geometry: {
+          type: "MultiLineString",
+          coordinates: lines
+        }
+      };
+    }
+
+    function renderGeoJsonLayers(fitBounds = true) {
+      if (!map || !state.geojson) return;
+
+      if (kecGeoJsonLayer) {
+        map.removeLayer(kecGeoJsonLayer);
+      }
+      if (kabBorderLayer) {
+        map.removeLayer(kabBorderLayer);
+      }
+      layerByUid.clear();
+
+      const filteredFeatures = state.geojson.features.filter(f => {
+        if (state.filterKab === "ALL") return true;
+        return getFeatureKabName(f) === state.filterKab;
+      });
+
+      const filteredCollection = {
+        type: "FeatureCollection",
+        features: filteredFeatures
+      };
+
+      kecGeoJsonLayer = L.geoJSON(filteredCollection, {
+        style: getPolygonStyle,
+        onEachFeature: (feature, layer) => {
+          const uid = feature.properties._uid;
+          const kecName = getFeatureKecName(feature);
+          const kabName = getFeatureKabName(feature);
+          layerByUid.set(uid, layer);
+
+          if (state.showLabels) {
+            layer.bindTooltip(kecName, {
+              permanent: true,
+              direction: "center",
+              className: "kec-label-tooltip"
+            });
+          } else {
+            layer.bindTooltip(`${kecName} (${kabName})`, {
+              sticky: true,
+              className: "kec-label-tooltip"
+            });
+          }
+
+          layer.on("mousedown", (e) => {
+            if (state.activeTool !== "brush") return;
+            L.DomEvent.stopPropagation(e);
+            isPainting = true;
+            assignWeatherToUids([uid], state.activeBrush);
+          });
+
+          layer.on("mouseover", () => {
+            if (isPainting && state.activeTool === "brush") {
+              assignWeatherToUids([uid], state.activeBrush);
+            }
+          });
+        }
+      }).addTo(map);
+
+      if (state.showKabBorder) {
+        const boundaryGeo = buildKabupatenBoundaryGeoJSON(filteredCollection);
+        kabBorderLayer = L.geoJSON(boundaryGeo, {
+          style: {
+            color: "#0f172a",
+            weight: 1.8,
+            opacity: 0.92
+          },
+          interactive: false
+        }).addTo(map);
+      }
+
+      if (fitBounds && filteredFeatures.length > 0) {
+        const bounds = kecGeoJsonLayer.getBounds();
+        if (bounds.isValid()) {
+          const sw = bounds.getSouthWest();
+          const ne = bounds.getNorthEast();
+          if (sw && ne && Number.isFinite(sw.lat) && Number.isFinite(sw.lng) && Number.isFinite(ne.lat) && Number.isFinite(ne.lng)) {
+            map.invalidateSize(false);
+            map.fitBounds(bounds, { padding: [24, 24], animate: false });
+          }
+        }
+      }
+
+      updateAllPeriodSummaries();
+    }
+
+    function assignWeatherToUids(uids, conditionId) {
+      if (!uids || uids.length === 0) return;
+      const pKey = state.activePeriod;
+      let changed = false;
+
+      for (const uid of uids) {
+        if (state.assignments[pKey][uid] !== conditionId) {
+          state.assignments[pKey][uid] = conditionId;
+          changed = true;
+          const layer = layerByUid.get(uid);
+          if (layer) {
+            layer.setStyle(getPolygonStyle(layer.feature));
+          }
+        }
+      }
+
+      if (changed) {
+        syncAutoRainWarningsFromMap();
+        updateAllPeriodSummaries();
+        renderOutput9Cards();
+      }
+    }
+
+    function syncAutoRainWarningsFromMap() {
+      for (const kab of KAB_KOTA_LIST) {
+        const param = state.regionParams[kab];
+        if (!param) continue;
+        param.warnRainLightning = regionHasSignificantRain(kab);
+        param.warnStrongWind = regionHasStrongWind(kab);
+        param.warningText = preserveEditedWarningLines(kab, param.warnRainLightning, param.warnStrongWind, getRegionActiveWaveWarnings(kab));
+      }
+
+      const bantenParam = state.regionParams["ALL"];
+      if (bantenParam) {
+        const anyKabRain = KAB_KOTA_LIST.some(k => state.regionParams[k]?.warnRainLightning) || regionHasSignificantRain("ALL");
+        const anyKabWind = KAB_KOTA_LIST.some(k => state.regionParams[k]?.warnStrongWind);
+        bantenParam.warnRainLightning = anyKabRain;
+        bantenParam.warnStrongWind = anyKabWind;
+        if (!bantenParam.warningManualEdited) {
+          bantenParam.warningText = buildDefaultWarningText("ALL", bantenParam.warnRainLightning, bantenParam.warnStrongWind, getRegionActiveWaveWarnings("ALL"));
+        } else {
+          bantenParam.warningText = preserveEditedWarningLines("ALL", bantenParam.warnRainLightning, bantenParam.warnStrongWind, getRegionActiveWaveWarnings("ALL"));
+        }
+      }
+    }
+
+    function recalculateBantenParamsFromKabs(force = false) {
+      const banten = state.regionParams["ALL"];
+      if (!banten) return;
+
+      let minT = Infinity, maxT = -Infinity;
+      let minRh = Infinity, maxRh = -Infinity;
+      let minW = Infinity, maxW = -Infinity;
+      let padWMin = 2;
+
+      for (const kab of KAB_KOTA_LIST) {
+        const kp = state.regionParams[kab];
+        if (!kp) continue;
+        const t0 = parseFloat(kp.tempMin), t1 = parseFloat(kp.tempMax);
+        const r0 = parseFloat(kp.rhMin), r1 = parseFloat(kp.rhMax);
+        const w0 = parseFloat(kp.windMin), w1 = parseFloat(kp.windMax);
+
+        if (!isNaN(t0)) minT = Math.min(minT, t0);
+        if (!isNaN(t1)) maxT = Math.max(maxT, t1);
+        if (!isNaN(r0)) minRh = Math.min(minRh, r0);
+        if (!isNaN(r1)) maxRh = Math.max(maxRh, r1);
+        if (!isNaN(w0)) {
+          minW = Math.min(minW, w0);
+          padWMin = Math.max(padWMin, String(kp.windMin).trim().length);
+        }
+        if (!isNaN(w1)) maxW = Math.max(maxW, w1);
+      }
+
+      if (minT !== Infinity) banten.tempMin = String(minT);
+      if (maxT !== -Infinity) banten.tempMax = String(maxT);
+      if (minRh !== Infinity) banten.rhMin = String(minRh);
+      if (maxRh !== -Infinity) banten.rhMax = String(maxRh);
+      if (minW !== Infinity) banten.windMin = String(minW).padStart(padWMin, "0");
+      if (maxW !== -Infinity) banten.windMax = String(maxW);
+
+      const combinedDir = computeCombinedWindRange(KAB_KOTA_LIST);
+      banten.windDirFrom = combinedDir.from;
+      banten.windDirTo = combinedDir.to;
+
+      banten.warnRainLightning = KAB_KOTA_LIST.some(k => state.regionParams[k]?.warnRainLightning);
+      banten.warnStrongWind = KAB_KOTA_LIST.some(k => state.regionParams[k]?.warnStrongWind);
+      if (!banten.warningManualEdited) {
+        banten.warningText = buildDefaultWarningText("ALL", banten.warnRainLightning, banten.warnStrongWind, getRegionActiveWaveWarnings("ALL"));
+      } else {
+        banten.warningText = preserveEditedWarningLines("ALL", banten.warnRainLightning, banten.warnStrongWind, getRegionActiveWaveWarnings("ALL"));
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 5. BOX & LASSO SPATIAL SELECTION OVERLAYS
+     * ============================================================================
+     */
+    function isPointInPolygon(pt, poly) {
+      let inside = false;
+      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+        const xi = poly[i][0], yi = poly[i][1];
+        const xj = poly[j][0], yj = poly[j][1];
+        const intersect = ((yi > pt[1]) !== (yj > pt[1])) &&
+          (pt[0] < (xj - xi) * (pt[1] - yi) / ((yj - yi) || 1e-12) + xi);
+        if (intersect) inside = !inside;
+      }
+      return inside;
+    }
+
+    function setupSelectionInteractions() {
+      const mapEl = document.getElementById("gis-map");
+      const lassoPolyEl = document.getElementById("lasso-poly");
+      let lassoPoints = [];
+
+      window.addEventListener("mouseup", () => {
+        isPainting = false;
+      });
+
+      mapEl.addEventListener("mousedown", (e) => {
+        if (e.button !== 0) return;
+        const rect = mapEl.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        if (state.activeTool === "lasso") {
+          lassoPoints = [[x, y]];
+          lassoPolyEl.setAttribute("points", `${x},${y}`);
+        }
+      });
+
+      mapEl.addEventListener("mousemove", (e) => {
+        const rect = mapEl.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+
+        if (state.activeTool === "lasso" && lassoPoints.length > 0) {
+          lassoPoints.push([x, y]);
+          lassoPolyEl.setAttribute("points", lassoPoints.map(p => `${p[0]},${p[1]}`).join(" "));
+        }
+      });
+
+      mapEl.addEventListener("mouseup", () => {
+        if (state.activeTool === "lasso" && lassoPoints.length > 2) {
+          const poly = [...lassoPoints];
+          lassoPoints = [];
+          lassoPolyEl.setAttribute("points", "");
+
+          const matchedUids = [];
+          layerByUid.forEach((layer, uid) => {
+            const center = layer.getBounds().getCenter();
+            const pt = map.latLngToContainerPoint(center);
+            if (isPointInPolygon([pt.x, pt.y], poly)) {
+              matchedUids.push(uid);
+            }
+          });
+          assignWeatherToUids(matchedUids, state.activeBrush);
+          if (matchedUids.length > 0) {
+            showToast(`${matchedUids.length} kecamatan diberi kondisi ${state.activeBrush}`, "success");
+          }
+        }
+      });
+    }
+
+    function setActiveTool(toolId) {
+      if (toolId === "pan" && state.zoomLocked) {
+        showToast("Tampilan peta sedang dikunci (buka gembok di kanan atas untuk menggeser)", "warn");
+        return;
+      }
+      state.activeTool = toolId;
+      document.querySelectorAll(".gis-tool-btn").forEach(btn => {
+        const isSelected = btn.dataset.tool === toolId;
+        if (btn.classList.contains("gis-right-tool-btn")) {
+          btn.className = isSelected
+            ? "gis-tool-btn gis-right-tool-btn w-10 h-10 flex items-center justify-center bg-sky-600 text-white border-b border-slate-200 transition cursor-pointer"
+            : "gis-tool-btn gis-right-tool-btn w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 border-b border-slate-200 transition cursor-pointer";
+        } else {
+          btn.className = isSelected
+            ? "gis-tool-btn gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl bg-sky-600 text-white shadow-xs transition cursor-pointer"
+            : "gis-tool-btn gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer";
+        }
+      });
+
+      const mapEl = document.getElementById("gis-map");
+      const hintEl = document.getElementById("tool-instruction-text");
+      mapEl.classList.remove("cursor-brush", "cursor-box");
+
+      if (toolId === "pan") {
+        map.dragging.enable();
+        hintEl.textContent = "✋ Geser Peta: Tarik untuk menggeser peta";
+      } else {
+        map.dragging.disable();
+        if (toolId === "brush") {
+          mapEl.classList.add("cursor-brush");
+          hintEl.textContent = "🖱️ Pilih Area: Klik atau tahan & geser kursor di atas kecamatan";
+        } else if (toolId === "lasso") {
+          mapEl.classList.add("cursor-brush");
+          hintEl.textContent = "✏️ Lasso: Gambar lingkaran bebas mengelilingi kecamatan";
+        }
+      }
+    }
+
+    function setZoomLocked(locked) {
+      state.zoomLocked = locked;
+      const lockBtn = document.getElementById("btn-lock-zoom");
+      const openIcon = document.getElementById("icon-lock-zoom-open");
+      const closedIcon = document.getElementById("icon-lock-zoom-closed");
+      const zoomInBtn = document.getElementById("btn-zoom-in");
+      const zoomOutBtn = document.getElementById("btn-zoom-out");
+      const panBtn = document.querySelector('.gis-right-tool-btn[data-tool="pan"]');
+
+      if (locked) {
+        if (state.activeTool === "pan") {
+          setActiveTool("brush");
+        }
+        if (map) {
+          map.dragging.disable();
+          map.scrollWheelZoom.disable();
+          map.doubleClickZoom.disable();
+          map.touchZoom.disable();
+          map.boxZoom.disable();
+          map.keyboard.disable();
+        }
+        lockBtn.className = "w-10 h-10 flex items-center justify-center bg-amber-500 text-slate-950 transition cursor-pointer";
+        lockBtn.title = "Peta Terkunci: Zoom & Geser Mati (Klik untuk membuka)";
+        openIcon.classList.add("hidden");
+        closedIcon.classList.remove("hidden");
+        zoomInBtn.classList.add("opacity-40", "cursor-not-allowed");
+        zoomOutBtn.classList.add("opacity-40", "cursor-not-allowed");
+        if (panBtn) panBtn.classList.add("opacity-40", "cursor-not-allowed");
+        showToast("Zoom & geser peta dikunci", "info");
+      } else {
+        if (map) {
+          map.scrollWheelZoom.enable();
+          map.doubleClickZoom.enable();
+          map.touchZoom.enable();
+          map.boxZoom.enable();
+          map.keyboard.enable();
+        }
+        lockBtn.className = "w-10 h-10 flex items-center justify-center text-slate-700 hover:bg-slate-100 transition cursor-pointer";
+        lockBtn.title = "Kunci Zoom & Geser Peta: OFF";
+        openIcon.classList.remove("hidden");
+        closedIcon.classList.add("hidden");
+        zoomInBtn.classList.remove("opacity-40", "cursor-not-allowed");
+        zoomOutBtn.classList.remove("opacity-40", "cursor-not-allowed");
+        if (panBtn) panBtn.classList.remove("opacity-40", "cursor-not-allowed");
+        showToast("Kunci zoom & geser peta dibuka", "info");
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 6. SHAPEFILE (.ZIP / .SHP+.DBF) & GEOJSON LOADER
+     * ============================================================================
+     */
+    function detectAttributeColumns(features) {
+      if (!features || features.length === 0) return;
+      const sample = features[0].properties || {};
+      const keys = Object.keys(sample).filter(k => !k.startsWith("_"));
+
+      const mfiCandidates = ["CODE_MFI", "KODE_MFI", "MFI_CODE", "KD_MFI"];
+      const idCandidates = ["OBJECTID", "ID_KEC", "ID", "FID", "OBJECTID_1", "KODE_KEC", "KD_KEC", "KODE"];
+      const kecCandidates = ["WADMKC", "KECAMATAN", "NAMOBJ", "NAME_3", "KEC", "DISTRIK"];
+      const kabCandidates = ["WADMKK", "KABUPATEN", "KAB_KOTA", "NAME_2", "KAB", "KOTA"];
+
+      const foundMfi = mfiCandidates.find(c => keys.some(k => k.toUpperCase() === c));
+      const foundId = idCandidates.find(c => keys.some(k => k.toUpperCase() === c));
+      const foundKec = kecCandidates.find(c => keys.some(k => k.toUpperCase() === c));
+      const foundKab = kabCandidates.find(c => keys.some(k => k.toUpperCase() === c));
+
+      if (foundMfi) state.colMfi = keys.find(k => k.toUpperCase() === foundMfi);
+      else state.colMfi = "__LOOKUP__";
+
+      if (foundId) state.colId = keys.find(k => k.toUpperCase() === foundId);
+      else if (keys.length > 0) state.colId = keys[0];
+      if (foundKec) state.colKec = keys.find(k => k.toUpperCase() === foundKec);
+      if (foundKab) state.colKab = keys.find(k => k.toUpperCase() === foundKab);
+
+      const selMfi = document.getElementById("select-col-mfi");
+      const selId = document.getElementById("select-col-id");
+      const selKec = document.getElementById("select-col-kec");
+      const selKab = document.getElementById("select-col-kab");
+      if (selMfi) {
+        selMfi.innerHTML = `<option value="__LOOKUP__" ${state.colMfi === "__LOOKUP__" ? "selected" : ""}>Otomatis Database Banten (50xxxxx)</option>` +
+          keys.map(k => `<option value="${k}" ${k === state.colMfi ? "selected" : ""}>${k}</option>`).join("");
+      }
+      if (selId) {
+        selId.innerHTML = keys.map(k => `<option value="${k}" ${k === state.colId ? "selected" : ""}>${k}</option>`).join("");
+      }
+      if (selKec && selKab) {
+        selKec.innerHTML = keys.map(k => `<option value="${k}" ${k === state.colKec ? "selected" : ""}>${k}</option>`).join("");
+        selKab.innerHTML = keys.map(k => `<option value="${k}" ${k === state.colKab ? "selected" : ""}>${k}</option>`).join("");
+      }
+    }
+
+    function normalizeLoadedGeoJSON(rawGeo) {
+      let fc = Array.isArray(rawGeo) ? rawGeo[0] : rawGeo;
+      if (!fc || !fc.features) throw new Error("Format GeoJSON/Shapefile tidak memiliki fitur poligon.");
+
+      fc.features.forEach((f, idx) => {
+        if (!f.properties) f.properties = {};
+        f.properties._uid = `kec_${idx}`;
+      });
+      return fc;
+    }
+
+    async function handleShapefileUpload(fileList) {
+      const files = Array.from(fileList || []);
+      if (files.length === 0) return;
+
+      try {
+        let parsedGeo = null;
+        const zipFile = files.find(f => f.name.toLowerCase().endsWith(".zip"));
+        const jsonFile = files.find(f => f.name.toLowerCase().endsWith(".geojson") || f.name.toLowerCase().endsWith(".json"));
+        const shpFile = files.find(f => f.name.toLowerCase().endsWith(".shp"));
+        const dbfFile = files.find(f => f.name.toLowerCase().endsWith(".dbf"));
+        const prjFile = files.find(f => f.name.toLowerCase().endsWith(".prj"));
+
+        if (zipFile) {
+          const buf = await zipFile.arrayBuffer();
+          parsedGeo = await shp(buf);
+        } else if (jsonFile) {
+          const txt = await jsonFile.text();
+          parsedGeo = JSON.parse(txt);
+        } else if (shpFile) {
+          const shpBuf = await shpFile.arrayBuffer();
+          const dbfBuf = dbfFile ? await dbfFile.arrayBuffer() : null;
+          const prjTxt = prjFile ? await prjFile.text() : null;
+          const geom = shp.parseShp(shpBuf, prjTxt);
+          if (dbfBuf) {
+            const props = shp.parseDbf(dbfBuf);
+            parsedGeo = shp.combine([geom, props]);
+          } else {
+            parsedGeo = {
+              type: "FeatureCollection",
+              features: geom.map((g, i) => ({ type: "Feature", properties: { WADMKC: `Kecamatan ${i + 1}`, WADMKK: "Provinsi Banten" }, geometry: g }))
+            };
+          }
+        } else {
+          showToast("Pilih file .zip, .geojson, atau .shp + .dbf", "warn");
+          return;
+        }
+
+        const fc = normalizeLoadedGeoJSON(parsedGeo);
+        detectAttributeColumns(fc.features);
+        state.geojson = fc;
+        state.assignments = { pagi: {}, siang: {}, malam: {}, dini: {} };
+
+        await saveShapefileToIDB({
+          geojson: fc,
+          colMfi: state.colMfi,
+          colId: state.colId,
+          colKec: state.colKec,
+          colKab: state.colKab,
+          fileName: files[0].name
+        });
+
+        updateShpStatusBadge(true, `${files[0].name} (${fc.features.length} Poligon)`);
+        renderGeoJsonLayers(true);
+        showToast(`Berhasil memuat ${fc.features.length} poligon kecamatan!`, "success");
+      } catch (err) {
+        console.error(err);
+        showToast(`Gagal membaca Shapefile: ${err.message}`, "warn");
+      }
+    }
+
+    function updateShpStatusBadge(isCustom, label) {
+      const badge = document.getElementById("shp-status-badge");
+      const mapperBtn = document.getElementById("btn-field-mapper");
+      if (isCustom) {
+        badge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+        badge.textContent = `SHP Aktif: ${label}`;
+        mapperBtn.classList.remove("hidden");
+        mapperBtn.classList.add("flex");
+      } else {
+        badge.className = "inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/20 text-amber-300 border border-amber-500/30";
+        badge.textContent = "Peta Skematik (Muat SHP Lokal)";
+        mapperBtn.classList.add("hidden");
+        mapperBtn.classList.remove("flex");
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 7. MENU 1 UI: BRUSH DOCK, PERIOD TABS, BASELINE CONTROLS & SUMMARIES
+     * ============================================================================
+     */
+    function renderBrushDock() {
+      const dock = document.getElementById("gis-brush-dock");
+      if (!dock) return;
+
+      const isOpt1 = state.activePalette === 1;
+      const paletteBtnHtml = `
+        <button type="button" id="btn-toggle-palette"
+          class="px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border ${isOpt1 ? "bg-slate-100 text-slate-800 border-slate-300 hover:bg-slate-200" : "bg-sky-600 text-white border-sky-700 hover:bg-sky-500"}"
+          title="Ganti antara Palet 1 dan Palet 2">
+          <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 3a9 9 0 00-9 9c0 4.97 4.03 9 9 9a2.5 2.5 0 002.5-2.5c0-.62-.23-1.18-.62-1.61-.37-.41-.58-.95-.58-1.52A2.37 2.37 0 0115.67 13H17a4 4 0 004-4c0-3.31-4.03-6-9-6z" />
+            <circle cx="7.5" cy="11.5" r="1.2" fill="currentColor" stroke="none" />
+            <circle cx="10.5" cy="8" r="1.2" fill="currentColor" stroke="none" />
+            <circle cx="14.5" cy="8" r="1.2" fill="currentColor" stroke="none" />
+          </svg>
+          <span>${isOpt1 ? "Palet 1" : "Palet 2"}</span>
+        </button>
+        <div class="w-[1px] h-6 bg-slate-300 mx-0.5"></div>
+      `;
+
+      const brushesHtml = getActiveBrushes().map(b => {
+        const active = state.activeBrush === b.id;
+        return `
+          <button type="button" data-brush="${b.id}"
+            class="brush-chip px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer border ${active ? "ring-2 ring-slate-900 scale-[1.03] shadow-sm border-slate-900" : "border-slate-300/80 opacity-90 hover:opacity-100"}"
+            style="background-color: ${b.color}; color: ${b.textColor};">
+            <span>${b.icon}</span>
+            <span>${b.label}</span>
+          </button>
+        `;
+      }).join("");
+
+      dock.innerHTML = paletteBtnHtml + brushesHtml;
+
+      const paletteBtn = document.getElementById("btn-toggle-palette");
+      if (paletteBtn) {
+        paletteBtn.addEventListener("click", () => {
+          state.activePalette = state.activePalette === 1 ? 2 : 1;
+          renderBrushDock();
+          renderGeoJsonLayers(false);
+          if (state.showMenu2MapPreview) renderMenu2MapPreviews();
+          showToast(`Menggunakan Palet ${state.activePalette}`, "info");
+        });
+      }
+
+      dock.querySelectorAll(".brush-chip").forEach(btn => {
+        btn.addEventListener("click", () => {
+          state.activeBrush = btn.dataset.brush;
+          if (state.activeTool === "pan") setActiveTool("brush");
+          renderBrushDock();
+        });
+      });
+    }
+
+    function renderPerKabBaselineControls() {
+      const listEl = document.getElementById("perkab-baseline-list");
+      if (!listEl) return;
+      const pKey = state.activePeriod;
+
+      listEl.innerHTML = ALL_9_REGIONS.map(rKey => {
+        const isBanten = rKey === "ALL";
+        const displayName = isBanten ? "🌐 Provinsi Banten (Acuan Output Banten)" : rKey;
+        const currentVal = isBanten
+          ? state.baselines[pKey]
+          : (state.perKabBaselines[pKey][rKey] || state.baselines[pKey]);
+        const optionsHtml = BASELINE_WEATHER_OPTIONS.map(opt =>
+          `<option value="${opt}" ${opt === currentVal ? "selected" : ""}>${opt}</option>`
+        ).join("");
+        const cardStyle = isBanten
+          ? "bg-indigo-50/90 border-indigo-300"
+          : "bg-white border-slate-200";
+        return `
+          <div class="flex flex-col gap-1.5 ${cardStyle} p-2.5 rounded-xl border shadow-2xs">
+            <span class="text-[11px] font-bold text-slate-800 leading-snug break-words whitespace-normal">${displayName}</span>
+            <select data-region="${rKey}" class="perkab-baseline-select w-full px-2 py-1.5 text-[11px] font-semibold rounded-lg border border-slate-300 bg-white text-slate-900 whitespace-normal leading-snug outline-none focus:ring-2 focus:ring-indigo-500">
+              ${optionsHtml}
+            </select>
+          </div>
+        `;
+      }).join("");
+
+      listEl.querySelectorAll(".perkab-baseline-select").forEach(sel => {
+        sel.addEventListener("change", (e) => {
+          const rKey = e.target.dataset.region;
+          if (rKey === "ALL") {
+            state.baselines[state.activePeriod] = e.target.value;
+          } else {
+            state.perKabBaselines[state.activePeriod][rKey] = e.target.value;
+          }
+          updateAllPeriodSummaries();
+          renderOutput9Cards();
+        });
+      });
+    }
+
+    function syncBaselineControlUI() {
+      const pKey = state.activePeriod;
+      const mode = state.baselineMode[pKey];
+      const uniformBtn = document.getElementById("btn-baseline-mode-uniform");
+      const perkabBtn = document.getElementById("btn-baseline-mode-perkab");
+      const uniformBox = document.getElementById("baseline-uniform-box");
+      const perkabBox = document.getElementById("baseline-perkab-box");
+      const selBaseline = document.getElementById("select-baseline");
+
+      document.getElementById("active-period-name").textContent = getPeriodDisplayLabel(pKey);
+      selBaseline.value = state.baselines[pKey];
+
+      if (mode === "perkab") {
+        uniformBtn.className = "py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition cursor-pointer";
+        perkabBtn.className = "py-1 px-2 rounded-md bg-white text-indigo-700 shadow-xs transition cursor-pointer";
+        uniformBox.classList.add("hidden");
+        perkabBox.classList.remove("hidden");
+        renderPerKabBaselineControls();
+      } else {
+        uniformBtn.className = "py-1 px-2 rounded-md bg-white text-indigo-700 shadow-xs transition cursor-pointer";
+        perkabBtn.className = "py-1 px-2 rounded-md text-slate-600 hover:text-slate-900 transition cursor-pointer";
+        uniformBox.classList.remove("hidden");
+        perkabBox.classList.add("hidden");
+      }
+    }
+
+    function updateAllPeriodSummaries() {
+      const totalFeatures = state.geojson ? state.geojson.features.length : 155;
+
+      for (const pKey of ["pagi", "siang", "malam", "dini"]) {
+        const filledCount = Object.keys(state.assignments[pKey] || {}).length;
+        const badge = document.getElementById(`badge-${pKey}`);
+        const sub = document.getElementById(`sub-${pKey}`);
+        if (badge) {
+          badge.textContent = `${filledCount}/${totalFeatures}`;
+          badge.className = filledCount >= totalFeatures
+            ? "text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-200 text-emerald-900"
+            : "text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200 text-slate-800";
+        }
+        if (sub) {
+          sub.textContent = state.baselineMode[pKey] === "perkab"
+            ? "Per Kab/Kota (Kustom)"
+            : state.baselines[pKey];
+        }
+      }
+
+      document.querySelectorAll(".period-tab").forEach(tab => {
+        const isActive = tab.dataset.period === state.activePeriod;
+        tab.className = isActive
+          ? "period-tab p-2.5 rounded-xl border-2 border-indigo-600 bg-indigo-50 text-indigo-950 text-left transition shadow-xs cursor-pointer"
+          : "period-tab p-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-left transition cursor-pointer";
+      });
+
+      const activeFilled = Object.keys(state.assignments[state.activePeriod] || {}).length;
+      const remaining = Math.max(0, totalFeatures - activeFilled);
+      const pct = totalFeatures > 0 ? Math.round((activeFilled / totalFeatures) * 100) : 0;
+
+      const compBanner = document.getElementById("period-completion-banner");
+      const compText = document.getElementById("period-completion-text");
+      const compPct = document.getElementById("period-completion-pct");
+
+      if (remaining === 0) {
+        compBanner.className = "px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[11px] font-semibold flex items-center justify-between gap-2";
+        compText.textContent = `Semua ${totalFeatures} kecamatan terisi!`;
+      } else {
+        compBanner.className = "px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] font-semibold flex items-center justify-between gap-2";
+        compText.textContent = `Belum terisi: ${remaining} kecamatan`;
+      }
+      compPct.textContent = `${pct}%`;
+
+      // Summary chips of assigned weather conditions
+      const summaryEl = document.getElementById("painted-summary");
+      const counts = {};
+      if (state.geojson) {
+        for (const f of state.geojson.features) {
+          const cond = state.assignments[state.activePeriod][f.properties._uid];
+          if (cond) counts[cond] = (counts[cond] || 0) + 1;
+        }
+      }
+
+      const entries = Object.entries(counts);
+      if (entries.length === 0) {
+        summaryEl.innerHTML = `<span class="text-slate-400 italic">Belum ada kecamatan yang diwarnai pada periode ini.</span>`;
+      } else {
+        summaryEl.innerHTML = entries.map(([cond, cnt]) => {
+          const b = getBrushById(cond) || { color: "#e2e8f0", textColor: "#0f172a", icon: "•" };
+          return `<span class="px-2 py-1 rounded-lg text-[11px] font-bold border border-slate-300/70" style="background:${b.color};color:${b.textColor}">${b.icon} ${cond}: ${cnt} Kec</span>`;
+        }).join("");
+      }
+    }
+
+    /**
+     * ============================================================================
+     * 8. MENU 2 UI: WAVES PANEL, 4-PERIOD MAP PREVIEW & 9-REGION PARAMETER TABLE
+     * ============================================================================
+     */
+    function renderMenu2MapPreviews() {
+      const panel = document.getElementById("menu2-map-preview-panel");
+      const grid = document.getElementById("menu2-4maps-grid");
+      const legendEl = document.getElementById("menu2-preview-legend");
+      if (!panel || !grid) return;
+
+      if (!state.showMenu2MapPreview) {
+        panel.classList.add("hidden");
+        panel.classList.remove("flex");
+        return;
+      }
+
+      panel.classList.remove("hidden");
+      panel.classList.add("flex");
+
+      if (legendEl) {
+        legendEl.innerHTML = getActiveBrushes().map(b => `
+          <span class="px-1.5 py-0.5 rounded border border-slate-300/80 flex items-center gap-1" style="background-color:${b.color};color:${b.textColor};">
+            <span>${b.label}</span>
+          </span>
+        `).join("");
+      }
+
+      const periods = ["pagi", "siang", "malam", "dini"];
+      grid.innerHTML = periods.map(pKey => {
+        const label = getPeriodDisplayLabel(pKey);
+        const baselineText = state.baselineMode[pKey] === "perkab" ? "Per Kab/Kota" : state.baselines[pKey];
+        return `
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-2.5 flex flex-col gap-1.5">
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-xs font-bold text-slate-900">${label}</span>
+              <span class="text-[10px] font-semibold text-slate-600 truncate max-w-[160px]" title="${baselineText}">${baselineText}</span>
+            </div>
+            <div class="w-full h-44 bg-white rounded-lg border border-slate-200 flex items-center justify-center overflow-hidden">
+              <canvas id="preview-canvas-${pKey}" width="420" height="280" class="w-full h-full object-contain"></canvas>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      const features = (state.geojson && state.geojson.features) ? state.geojson.features : [];
+      if (features.length === 0) return;
+
+      let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+      function scanCoords(coords) {
+        if (typeof coords[0] === "number") {
+          const [lng, lat] = coords;
+          if (lng < minLng) minLng = lng;
+          if (lng > maxLng) maxLng = lng;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+        } else {
+          for (const c of coords) scanCoords(c);
+        }
+      }
+      for (const f of features) {
+        if (f.geometry && f.geometry.coordinates) scanCoords(f.geometry.coordinates);
+      }
+      if (!isFinite(minLng) || !isFinite(minLat)) return;
+
+      const midLatRad = ((minLat + maxLat) / 2) * (Math.PI / 180);
+      const cosLat = Math.cos(midLatRad);
+      const geoW = Math.max((maxLng - minLng) * cosLat, 1e-6);
+      const geoH = Math.max(maxLat - minLat, 1e-6);
+      const boundaryGeo = buildKabupatenBoundaryGeoJSON({ type: "FeatureCollection", features });
+      const boundaryLines = boundaryGeo?.geometry?.coordinates || [];
+
+      for (const pKey of periods) {
+        const canvas = document.getElementById(`preview-canvas-${pKey}`);
+        if (!canvas) continue;
+        const ctx = canvas.getContext("2d");
+        const pad = 12;
+        const availW = canvas.width - pad * 2;
+        const availH = canvas.height - pad * 2;
+        const scale = Math.min(availW / geoW, availH / geoH);
+        const drawW = geoW * scale;
+        const drawH = geoH * scale;
+        const offsetX = pad + (availW - drawW) / 2;
+        const offsetY = pad + (availH - drawH) / 2;
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const projectPt = ([lng, lat]) => [
+          offsetX + (((lng - minLng) * cosLat) / geoW) * drawW,
+          offsetY + ((maxLat - lat) / geoH) * drawH
+        ];
+
+        const traceRings = (rings) => {
+          for (const ring of rings) {
+            if (!ring || ring.length === 0) continue;
+            const [x0, y0] = projectPt(ring[0]);
+            ctx.moveTo(x0, y0);
+            for (let i = 1; i < ring.length; i++) {
+              const [xi, yi] = projectPt(ring[i]);
+              ctx.lineTo(xi, yi);
+            }
+            ctx.closePath();
+          }
+        };
+
+        const pMap = state.assignments[pKey] || {};
+        ctx.lineJoin = "round";
+        for (const f of features) {
+          if (!f.geometry) continue;
+          const uid = f.properties._uid;
+          const assigned = pMap[uid];
+          const brush = assigned ? getBrushById(assigned) : null;
+
+          ctx.beginPath();
+          if (f.geometry.type === "Polygon") {
+            traceRings(f.geometry.coordinates);
+          } else if (f.geometry.type === "MultiPolygon") {
+            for (const poly of f.geometry.coordinates) traceRings(poly);
+          }
+          ctx.fillStyle = brush ? brush.color : "#ffffff";
+          ctx.fill("evenodd");
+          ctx.strokeStyle = "#64748b";
+          ctx.lineWidth = 0.55;
+          ctx.stroke();
+        }
+
+        ctx.beginPath();
+        for (const seg of boundaryLines) {
+          if (!seg || seg.length < 2) continue;
+          const [x0, y0] = projectPt(seg[0]);
+          const [x1, y1] = projectPt(seg[1]);
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+        }
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1.25;
+        ctx.stroke();
+      }
+    }
+
+    function renderWatersWaveGrid() {
+      const grid = document.getElementById("waters-wave-grid");
+      const badge = document.getElementById("wave-warning-summary-badge");
+      if (!grid) return;
+
+      let activeWarnCount = 0;
+      grid.innerHTML = BANTEN_WATERS.map(water => {
+        const currentCat = state.waterWaveHeights[water] || "RENDAH";
+        const optObj = WAVE_OPTION_MAP[currentCat] || WAVE_HEIGHT_OPTIONS[1];
+        const isWarn = optObj.isWarning;
+        if (isWarn) activeWarnCount++;
+
+        const optionsHtml = WAVE_HEIGHT_OPTIONS.map(o =>
+          `<option value="${o.id}" ${o.id === currentCat ? "selected" : ""}>${o.label}</option>`
+        ).join("");
+
+        return `
+          <div class="p-2.5 rounded-xl border transition-colors flex flex-col gap-1.5" style="${optObj.cardStyle}">
+            <label class="text-[11px] font-bold leading-tight flex items-center gap-1.5">
+              <span class="w-3 h-3 rounded-sm shrink-0 border border-black/20" style="background-color: ${optObj.dotColor};"></span>
+              <span>${water}</span>
+            </label>
+            <select data-water="${water}" class="water-wave-select w-full px-2 py-1.5 text-xs font-semibold rounded-lg border border-black/20 bg-white/95 text-slate-900 outline-none">
+              ${optionsHtml}
+            </select>
+          </div>
+        `;
+      }).join("");
+
+      if (badge) {
+        if (activeWarnCount > 0) {
+          badge.className = "px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-900 border border-amber-300";
+          badge.textContent = `⚠️ ${activeWarnCount} Perairan Waspada Gelombang`;
+        } else {
+          badge.className = "px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200";
+          badge.textContent = "Status Gelombang: Normal";
+        }
+      }
+
+      grid.querySelectorAll(".water-wave-select").forEach(sel => {
+        sel.addEventListener("change", (e) => {
+          const water = e.target.dataset.water;
+          state.waterWaveHeights[water] = e.target.value;
+
+          for (const rKey of ALL_9_REGIONS) {
+            const p = state.regionParams[rKey];
+            p.warningText = preserveEditedWarningLines(rKey, p.warnRainLightning, p.warnStrongWind, getRegionActiveWaveWarnings(rKey));
+          }
+          renderWatersWaveGrid();
+          renderParamsTable();
+          renderOutput9Cards();
+        });
+      });
+    }
+
+    function renderParamsTable() {
+      const tbody = document.getElementById("params-table-body");
+      if (!tbody) return;
+
+      tbody.innerHTML = ALL_9_REGIONS.map(rKey => {
+        const p = state.regionParams[rKey];
+        const waveLines = getRegionActiveWaveWarnings(rKey);
+        const cleanWarn = (p.warningText || "").trim();
+        const isNilText = cleanWarn === "" || /^nil\.?$/i.test(cleanWarn);
+        const hasWarning = p.warnRainLightning || p.warnStrongWind || waveLines.length > 0 || !isNilText;
+        const rowBg = hasWarning ? "bg-amber-50/90 hover:bg-amber-100/70" : "bg-white hover:bg-slate-50";
+
+        const dirFromOpts = WIND_DIRECTIONS.map(d => `<option value="${d}" ${d === p.windDirFrom ? "selected" : ""}>${d}</option>`).join("");
+        const dirToOpts = WIND_DIRECTIONS.map(d => `<option value="${d}" ${d === p.windDirTo ? "selected" : ""}>${d}</option>`).join("");
+
+        const autoBadges = [];
+        if (p.warnRainLightning) autoBadges.push(`<span class="px-1.5 py-0.5 rounded bg-blue-100 text-blue-900 text-[10px] font-bold">⛈️ Hujan ≥ Sedang</span>`);
+        if (p.warnStrongWind) autoBadges.push(`<span class="px-1.5 py-0.5 rounded bg-orange-100 text-orange-900 text-[10px] font-bold">💨 Angin ≥ 45</span>`);
+        if (waveLines.length > 0) autoBadges.push(`<span class="px-1.5 py-0.5 rounded bg-sky-100 text-sky-900 text-[10px] font-bold">🌊 Gelombang</span>`);
+
+        return `
+          <tr class="${rowBg} transition" data-region="${rKey}">
+            <td class="py-2.5 px-3 border-r border-slate-200 font-bold text-slate-900">
+              <div class="flex items-center justify-between gap-1">
+                <span>${rKey === "ALL" ? "🌐 Provinsi Banten" : rKey}</span>
+                ${hasWarning
+                  ? `<span class="px-1.5 py-0.5 rounded text-[10px] font-extrabold bg-amber-400 text-slate-950">WASPADA</span>`
+                  : `<span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-slate-100 text-slate-500">NIL</span>`
+                }
+              </div>
+              ${autoBadges.length > 0 ? `<div class="flex flex-wrap gap-1 mt-1">${autoBadges.join("")}</div>` : ""}
+              ${rKey === "ALL" ? `<div class="text-[10px] font-normal text-slate-500 mt-0.5">Otomatis rangkum range 8 Kab/Kota</div>` : ""}
+            </td>
+            <td class="py-2 px-2 border-r border-slate-200">
+              <div class="flex items-center justify-center gap-1">
+                <input type="number" min="16" max="40" data-field="tempMin" value="${p.tempMin}" class="param-input w-12 px-1 py-1 text-center font-semibold rounded border border-slate-300 bg-white">
+                <span>-</span>
+                <input type="number" min="16" max="40" data-field="tempMax" value="${p.tempMax}" class="param-input w-12 px-1 py-1 text-center font-semibold rounded border border-slate-300 bg-white">
+              </div>
+            </td>
+            <td class="py-2 px-2 border-r border-slate-200">
+              <div class="flex items-center justify-center gap-1">
+                <input type="number" min="0" max="100" data-field="rhMin" value="${p.rhMin}" class="param-input w-12 px-1 py-1 text-center font-semibold rounded border border-slate-300 bg-white">
+                <span>-</span>
+                <input type="number" min="0" max="100" data-field="rhMax" value="${p.rhMax}" class="param-input w-12 px-1 py-1 text-center font-semibold rounded border border-slate-300 bg-white">
+              </div>
+            </td>
+            <td class="py-2 px-2 border-r border-slate-200">
+              <div class="flex items-center justify-center gap-1">
+                <input type="number" min="0" max="60" data-field="windMin" value="${p.windMin}" class="param-input w-12 px-1 py-1 text-center font-semibold rounded border border-slate-300 bg-white">
+                <span>-</span>
+                <input type="number" min="0" max="60" data-field="windMax" value="${p.windMax}" class="param-input w-12 px-1 py-1 text-center font-semibold rounded border border-slate-300 bg-white">
+              </div>
+            </td>
+            <td class="py-2 px-2 border-r border-slate-200">
+              <div class="flex items-center justify-center gap-1">
+                <select data-field="windDirFrom" class="param-input px-1.5 py-1 text-[11px] font-semibold rounded border border-slate-300 bg-white">${dirFromOpts}</select>
+                <span>-</span>
+                <select data-field="windDirTo" class="param-input px-1.5 py-1 text-[11px] font-semibold rounded border border-slate-300 bg-white">${dirToOpts}</select>
+              </div>
+            </td>
+            <td class="py-2 px-3">
+              <textarea data-field="warningText" rows="2" placeholder="NIL." class="param-input w-full px-2 py-1 text-[11px] rounded-lg border border-slate-300 bg-white leading-snug">${p.warningText || "NIL."}</textarea>
+            </td>
+          </tr>
+        `;
+      }).join("");
+
+      tbody.querySelectorAll(".param-input").forEach(el => {
+        el.addEventListener("change", (e) => {
+          const tr = e.target.closest("tr");
+          const rKey = tr.dataset.region;
+          const field = e.target.dataset.field;
+          const isNumericRange = ["tempMin", "tempMax", "rhMin", "rhMax", "windMin", "windMax"].includes(field);
+          const val = isNumericRange ? clampParamInput(field, e.target.value) : e.target.value;
+          const param = state.regionParams[rKey];
+
+          param[field] = val;
+
+          if (rKey === "ALL" && isNumericRange) {
+            param.bantenManualRangeEdited = true;
+          }
+          if (rKey === "ALL" && ["windDirFrom", "windDirTo"].includes(field)) {
+            param.bantenManualWindDirEdited = true;
+          }
+
+          if (field === "windMax") {
+            if (rKey !== "ALL") {
+              param.warnStrongWind = regionHasStrongWind(rKey);
+              param.warningText = preserveEditedWarningLines(rKey, param.warnRainLightning, param.warnStrongWind, getRegionActiveWaveWarnings(rKey));
+            } else {
+              param.warnStrongWind = regionHasStrongWind("ALL");
+              param.warningText = preserveEditedWarningLines("ALL", param.warnRainLightning, param.warnStrongWind, getRegionActiveWaveWarnings("ALL"));
+            }
+          } else if (field === "warningText") {
+            const trimmedVal = String(val || "").trim();
+            param.warningManualEdited = trimmedVal !== "" && !/^nil\.?$/i.test(trimmedVal);
+            if (rKey !== "ALL") {
+              const bantenParam = state.regionParams["ALL"];
+              if (bantenParam && !bantenParam.warningManualEdited) {
+                bantenParam.warningText = buildDefaultWarningText(
+                  "ALL",
+                  bantenParam.warnRainLightning,
+                  bantenParam.warnStrongWind,
+                  getRegionActiveWaveWarnings("ALL")
+                );
+              }
+            }
+          }
+
+          if (rKey !== "ALL") {
+            recalculateBantenParamsFromKabs(false);
+          }
+
+          renderParamsTable();
+          renderOutput9Cards();
+        });
+      });
+    }
+
+    /**
+     * ============================================================================
+     * 9. MENU 3 UI: WHATSAPP BULLETIN GENERATOR (9 BOXES)
+     * ============================================================================
+     */
+    function isKeyKecamatanSelected(kabName, kecName) {
+      const list = state.selectedKeyKecamatan[kabName] || [];
+      const target = kecName.toLowerCase().replace(/\s+/g, "");
+      return list.some(item => item.toLowerCase().replace(/\s+/g, "") === target);
+    }
+
+    function buildPeriodLine(regionKey, periodKey) {
+      const label = getPeriodDisplayLabel(periodKey);
+      const pMap = state.assignments[periodKey] || {};
+      const features = state.geojson ? state.geojson.features : [];
+
+      if (regionKey === "ALL" && state.bantenFormatMode === "perkab") {
+        const baseline = state.baselines[periodKey];
+        const groupedByCond = new Map();
+
+        for (const f of features) {
+          const kab = getFeatureKabName(f);
+          const cond = pMap[f.properties._uid] || getEffectiveBaseline(periodKey, kab);
+          if (isConditionCoveredByBaseline(cond, baseline)) continue;
+          if (!groupedByCond.has(cond)) groupedByCond.set(cond, new Set());
+          groupedByCond.get(cond).add(REGION_SHORT_NAMES[kab] || kab);
+        }
+
+        if (groupedByCond.size === 0) {
+          return `*- ${label} :* ${baseline};`;
+        }
+        const sortedEntries = sortConditionsBySignificance(Array.from(groupedByCond.entries()));
+        const parts = [`${baseline}`];
+        for (const [cond, kabSet] of sortedEntries) {
+          parts.push(`${cond} di ${Array.from(kabSet).join(", ")}`);
+        }
+        return `*- ${label} :* ${parts.join("; ")};`;
+      }
+
+      if (regionKey === "ALL" && state.bantenFormatMode === "pilihan") {
+        const baseline = state.baselines[periodKey];
+        const groupedByCond = new Map();
+
+        for (const f of features) {
+          const kab = getFeatureKabName(f);
+          const kec = getFeatureKecName(f);
+          if (!isKeyKecamatanSelected(kab, kec)) continue;
+          const cond = pMap[f.properties._uid] || getEffectiveBaseline(periodKey, kab);
+          if (isConditionCoveredByBaseline(cond, baseline)) continue;
+          if (!groupedByCond.has(cond)) groupedByCond.set(cond, []);
+          groupedByCond.get(cond).push(kec);
+        }
+
+        if (groupedByCond.size === 0) {
+          return `*- ${label} :* ${baseline};`;
+        }
+        const sortedEntries = sortConditionsBySignificance(Array.from(groupedByCond.entries()));
+        const segments = [baseline];
+        for (const [cond, kecList] of sortedEntries) {
+          segments.push(`${cond} di ${kecList.join(", ")}`);
+        }
+        return `*- ${label} :* ${segments.join("; ")};`;
+      }
+
+      const baseline = regionKey === "ALL"
+        ? state.baselines[periodKey]
+        : getEffectiveBaseline(periodKey, regionKey);
+
+      const groupedByCond = new Map();
+      for (const f of features) {
+        const kab = getFeatureKabName(f);
+        if (regionKey !== "ALL" && kab !== regionKey) continue;
+        const cond = pMap[f.properties._uid] || baseline;
+        if (isConditionCoveredByBaseline(cond, baseline)) continue;
+        if (!groupedByCond.has(cond)) groupedByCond.set(cond, []);
+        groupedByCond.get(cond).push(getFeatureKecName(f));
+      }
+
+      if (groupedByCond.size === 0) {
+        return `*- ${label} :* ${baseline};`;
+      }
+
+      const sortedEntries = sortConditionsBySignificance(Array.from(groupedByCond.entries()));
+      const segments = [baseline];
+      for (const [cond, kecList] of sortedEntries) {
+        segments.push(`${cond} di ${kecList.join(", ")}`);
+      }
+      return `*- ${label} :* ${segments.join("; ")};`;
+    }
+
+    function generateBulletinTextForRegion(regionKey) {
+      if (state.customOutputTexts && state.customOutputTexts[regionKey] !== undefined) {
+        return state.customOutputTexts[regionKey];
+      }
+
+      const preset = REGION_PRESETS[regionKey] || REGION_PRESETS["ALL"];
+      const param = state.regionParams[regionKey] || createDefaultRegionParam(regionKey);
+      const tglText = formatIndonesianDate(state.dateStr);
+
+      const pagiLine = buildPeriodLine(regionKey, "pagi");
+      const siangLine = buildPeriodLine(regionKey, "siang");
+      const malamLine = buildPeriodLine(regionKey, "malam");
+      const diniLine = buildPeriodLine(regionKey, "dini").replace(/;$/, ".");
+
+      const warnText = (param.warningText || "").trim() || "NIL.";
+
+      return [
+        `Prakiraan Cuaca Wilayah *${preset.boldName}* ${preset.suffix} hari ini *tgl. ${tglText}* :`,
+        ``,
+        pagiLine,
+        siangLine,
+        malamLine,
+        diniLine,
+        ``,
+        `*- Suhu udara :* ${param.tempMin} - ${param.tempMax}°C`,
+        `*- Kelembapan udara :* ${param.rhMin} – ${param.rhMax} %`,
+        `*- Angin :* Dari arah ${param.windDirFrom} hingga ${param.windDirTo} dengan kecepatan ${param.windMin} – ${param.windMax} km/jam.`,
+        ``,
+        `*Peringatan Dini:*`,
+        warnText,
+        ``,
+        `*Prakirawan – BMKG Banten*`,
+        `_Diperbarui: ${tglText}, ${state.timeStr}_`,
+        `https://bbmkg2.bmkg.go.id`
+      ].join("\n");
+    }
+
+    function copyTextToClipboard(text, label) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast(`Disalin: ${label}`, "success");
+      } catch (err) {
+        showToast("Gagal menyalin teks", "warn");
+      }
+      ta.remove();
+    }
+
+    function renderOutput9Cards() {
+      const grid = document.getElementById("output-9-grid");
+      if (!grid) return;
+
+      grid.innerHTML = ALL_9_REGIONS.map((rKey, idx) => {
+        const title = rKey === "ALL" ? "0. Provinsi Banten" : `${idx}. ${rKey}`;
+        const text = generateBulletinTextForRegion(rKey);
+        const isEditing = Boolean(state.editingOutputCards[rKey]);
+        const isCustomized = state.customOutputTexts[rKey] !== undefined;
+
+        return `
+          <div class="bg-white rounded-2xl shadow-xs border ${isEditing ? "border-amber-400 ring-2 ring-amber-200" : "border-slate-200"} flex flex-col overflow-hidden">
+            <div class="px-4 py-2.5 bg-slate-900 text-white flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0">
+                <span class="text-xs font-bold truncate">${title}</span>
+                ${isCustomized ? `<span class="px-1.5 py-0.5 rounded bg-amber-400/20 text-amber-300 border border-amber-400/40 text-[9px] font-bold shrink-0">Diedit</span>` : ""}
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${isCustomized ? `
+                  <button type="button" data-reset-edit-region="${rKey}" class="btn-reset-edit-box px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 text-[10px] font-bold transition cursor-pointer" title="Kembalikan teks otomatis untuk ${title}">
+                    Reset
+                  </button>
+                ` : ""}
+                <button type="button" data-edit-region="${rKey}" class="btn-edit-box p-1.5 rounded-lg ${isEditing ? "bg-amber-400 text-slate-950" : "bg-slate-700 hover:bg-slate-600 text-white"} transition cursor-pointer" title="${isEditing ? "Selesai Edit Teks" : "Edit Teks Output"}">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                  </svg>
+                </button>
+                <button type="button" data-docx-region="${rKey}" class="btn-docx-box px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-bold transition cursor-pointer" title="Unduh ${getDocxFilenameForRegion(rKey)}">
+                  📄 .DOCX
+                </button>
+                <button type="button" data-copy-region="${rKey}" class="btn-copy-box px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition cursor-pointer">
+                  📋 Salin WA
+                </button>
+              </div>
+            </div>
+            ${isEditing
+              ? `<textarea data-edit-textarea="${rKey}" rows="16" class="output-edit-textarea mono-output p-3.5 text-[11.5px] leading-relaxed text-slate-900 bg-amber-50/40 focus:bg-white outline-none w-full flex-1 resize-y">${text}</textarea>`
+              : `<pre class="mono-output p-3.5 text-[11.5px] leading-relaxed text-slate-800 whitespace-pre-wrap overflow-x-auto flex-1 bg-slate-50/50">${text}</pre>`
+            }
+          </div>
+        `;
+      }).join("");
+
+      grid.querySelectorAll(".btn-edit-box").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rKey = btn.dataset.editRegion;
+          state.editingOutputCards[rKey] = !state.editingOutputCards[rKey];
+          renderOutput9Cards();
+          if (state.editingOutputCards[rKey]) {
+            const ta = grid.querySelector(`textarea[data-edit-textarea="${rKey}"]`);
+            if (ta) ta.focus();
+          }
+        });
+      });
+
+      grid.querySelectorAll(".btn-reset-edit-box").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rKey = btn.dataset.resetEditRegion;
+          delete state.customOutputTexts[rKey];
+          state.editingOutputCards[rKey] = false;
+          renderOutput9Cards();
+          showToast("Teks dikembalikan ke hasil otomatis", "info");
+        });
+      });
+
+      grid.querySelectorAll(".output-edit-textarea").forEach(ta => {
+        ta.addEventListener("input", (e) => {
+          const rKey = e.target.dataset.editTextarea;
+          state.customOutputTexts[rKey] = e.target.value;
+        });
+      });
+
+      grid.querySelectorAll(".btn-docx-box").forEach(btn => {
+        btn.addEventListener("click", () => {
+          downloadDocxForRegion(btn.dataset.docxRegion);
+        });
+      });
+
+      grid.querySelectorAll(".btn-copy-box").forEach(btn => {
+        btn.addEventListener("click", () => {
+          const rKey = btn.dataset.copyRegion;
+          const label = rKey === "ALL" ? "Provinsi Banten" : rKey;
+          copyTextToClipboard(generateBulletinTextForRegion(rKey), label);
+        });
+      });
+    }
+
+    function formatDDMMYYYY(isoDateStr) {
+      if (!isoDateStr) return "00000000";
+      const parts = isoDateStr.split("-");
+      if (parts.length !== 3) return isoDateStr.replace(/\D/g, "");
+      const [yyyy, mm, dd] = parts;
+      return `${dd.padStart(2, "0")}${mm.padStart(2, "0")}${yyyy}`;
+    }
+
+    function getDocxFilenameForRegion(regionKey) {
+      const datePrefix = formatDDMMYYYY(state.dateStr);
+      const regionNameMap = {
+        "ALL": "Provinsi Banten",
+        "Kota Serang": "Kota Serang",
+        "Kota Cilegon": "Kota Cilegon",
+        "Kabupaten Serang": "Kabupaten Serang",
+        "Kabupaten Pandeglang": "Kabupaten Pandeglang",
+        "Kabupaten Lebak": "Kabupaten Lebak",
+        "Kabupaten Tangerang": "Kabupaten Tangerang",
+        "Kota Tangerang": "Kota Tangerang",
+        "Kota Tangerang Selatan": "Kota Tangerang Selatan"
+      };
+      const regionName = regionNameMap[regionKey] || regionKey;
+      return `${datePrefix}_${regionName}.docx`;
+    }
+
+    function parseFormattedRuns(lineText, TextRun) {
+      // Converts WhatsApp *bold* and _italic_ markers into proper Word TextRuns
+      const runs = [];
+      const tokenRegex = /(\*[^*]+\*|_[^_]+_)/g;
+      let lastIndex = 0;
+      let match;
+
+      while ((match = tokenRegex.exec(lineText)) !== null) {
+        if (match.index > lastIndex) {
+          runs.push(new TextRun({
+            text: lineText.slice(lastIndex, match.index),
+            font: "Calibri",
+            size: 22
+          }));
+        }
+        const token = match[0];
+        if (token.startsWith("*") && token.endsWith("*")) {
+          runs.push(new TextRun({
+            text: token.slice(1, -1),
+            bold: true,
+            font: "Calibri",
+            size: 22
+          }));
+        } else if (token.startsWith("_") && token.endsWith("_")) {
+          runs.push(new TextRun({
+            text: token.slice(1, -1),
+            italics: true,
+            font: "Calibri",
+            size: 22
+          }));
+        }
+        lastIndex = tokenRegex.lastIndex;
+      }
+
+      if (lastIndex < lineText.length) {
+        runs.push(new TextRun({
+          text: lineText.slice(lastIndex),
+          font: "Calibri",
+          size: 22
+        }));
+      }
+
+      if (runs.length === 0) {
+        runs.push(new TextRun({ text: "", font: "Calibri", size: 22 }));
+      }
+      return runs;
+    }
+
+    async function downloadDocxForRegion(regionKey) {
+      if (!window.docx) {
+        showToast("Library .DOCX belum siap, periksa koneksi internet saat memuat halaman.", "warn");
+        return;
+      }
+      const { Document, Packer, Paragraph, TextRun } = window.docx;
+      const rawText = generateBulletinTextForRegion(regionKey);
+      const paragraphs = rawText.split("\n").map(line => new Paragraph({
+        children: parseFormattedRuns(line, TextRun),
+        spacing: { after: 60 }
+      }));
+
+      const doc = new Document({
+        sections: [{
+          properties: {},
+          children: paragraphs
+        }]
+      });
+
+      const blob = await Packer.toBlob(doc);
+      const filename = getDocxFilenameForRegion(regionKey);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    async function downloadAll9DocxFiles() {
+      if (!window.docx) {
+        showToast("Library .DOCX belum siap, periksa koneksi internet saat memuat halaman.", "warn");
+        return;
+      }
+      showToast("Mengunduh 9 file .DOCX...", "info");
+      for (let i = 0; i < ALL_9_REGIONS.length; i++) {
+        await downloadDocxForRegion(ALL_9_REGIONS[i]);
+        // Brief pause so browser allows all 9 sequential file downloads cleanly
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      showToast("Selesai mengunduh 9 file .DOCX!", "success");
+    }
+
+    function downloadKecamatanCsv() {
+      if (!state.geojson || !state.geojson.features || state.geojson.features.length === 0) {
+        showToast("Data kecamatan belum tersedia.", "warn");
+        return;
+      }
+
+      const dateStr = state.dateStr || new Date().toISOString().split("T")[0];
+      const periods = ["pagi", "siang", "malam", "dini"];
+      const lines = [];
+
+      state.geojson.features.forEach((feature, idx) => {
+        const codeMfi = getFeatureCodeMfi(feature);
+        const kecId = getFeatureKecId(feature, idx);
+        const uid = feature.properties._uid;
+        const kabName = getFeatureKabName(feature);
+
+        for (const pKey of periods) {
+          const timePart = PERIOD_CSV_HOURS[pKey];
+          const assignedCond = (state.assignments[pKey] && state.assignments[pKey][uid]) || getEffectiveBaseline(pKey, kabName);
+          const weatherCode = WEATHER_BMKG_CODES[assignedCond] !== undefined
+            ? WEATHER_BMKG_CODES[assignedCond]
+            : 2;
+          lines.push(`${codeMfi};${kecId};${dateStr} ${timePart};${weatherCode};`);
+        }
+      });
+
+      const csvContent = lines.join("\n");
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${formatDDMMYYYY(dateStr)}_Cuaca_Kecamatan_Banten.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast(`CSV diunduh (${lines.length} baris untuk ${state.geojson.features.length} kecamatan)`, "success");
+    }
+
+    /**
+     * ============================================================================
+     * 10. NAVIGATION & EVENT BINDINGS
+     * ============================================================================
+     */
+    function validateAllPeriodsComplete() {
+      const totalFeatures = state.geojson ? state.geojson.features.length : 155;
+      const incompleteList = [];
+
+      for (const pKey of ["pagi", "siang", "malam", "dini"]) {
+        const filledCount = Object.keys(state.assignments[pKey] || {}).length;
+        const missing = Math.max(0, totalFeatures - filledCount);
+        if (missing > 0) {
+          incompleteList.push({
+            periodKey: pKey,
+            label: PERIOD_META[pKey].label,
+            missing
+          });
+        }
+      }
+      return incompleteList;
+    }
+
+    function switchMenu(menuNum) {
+      const targetMenu = Number(menuNum);
+
+      if (targetMenu !== 1) {
+        const incompletePeriods = validateAllPeriodsComplete();
+        if (incompletePeriods.length > 0) {
+          const firstIncomplete = incompletePeriods[0];
+          if (state.activePeriod !== firstIncomplete.periodKey) {
+            state.activePeriod = firstIncomplete.periodKey;
+            syncBaselineControlUI();
+            renderGeoJsonLayers(false);
+          }
+          const summaryMsg = incompletePeriods
+            .map(item => `${item.label} (kurang ${item.missing} kec)`)
+            .join(", ");
+          showToast(`Wajib isi seluruh kecamatan di Peta GIS! Belum lengkap: ${summaryMsg}`, "warn");
+          return;
+        }
+      }
+
+      state.activeMenu = targetMenu;
+      document.querySelectorAll(".menu-screen").forEach(el => el.classList.add("hidden"));
+      const targetScreen = document.getElementById(`screen-menu-${state.activeMenu}`);
+      if (targetScreen) targetScreen.classList.remove("hidden");
+
+      document.querySelectorAll(".main-menu-btn").forEach(btn => {
+        const isCurrent = Number(btn.dataset.menu) === state.activeMenu;
+        btn.className = isCurrent
+          ? "main-menu-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer bg-sky-600 text-white shadow-sm"
+          : "main-menu-btn px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition cursor-pointer bg-slate-800/90 text-slate-300 hover:bg-slate-700 hover:text-white";
+      });
+
+      if (state.activeMenu === 1 && map) {
+        setTimeout(() => map.invalidateSize(), 60);
+      } else if (state.activeMenu === 2) {
+        renderWatersWaveGrid();
+        renderMenu2MapPreviews();
+        renderParamsTable();
+      } else if (state.activeMenu === 3) {
+        renderOutput9Cards();
+      }
+    }
+
+    function bindEvents() {
+      // Main 3-Menu Navigation
+      document.querySelectorAll(".main-menu-btn").forEach(btn => {
+        btn.addEventListener("click", () => switchMenu(btn.dataset.menu));
+      });
+      document.querySelectorAll("[data-goto-menu]").forEach(btn => {
+        btn.addEventListener("click", () => switchMenu(btn.dataset.gotoMenu));
+      });
+
+      // Shapefile File Input & Drag-and-Drop
+      document.getElementById("file-shp-input").addEventListener("change", (e) => {
+        handleShapefileUpload(e.target.files);
+        e.target.value = "";
+      });
+
+      const dropzone = document.getElementById("map-dropzone");
+      const dragOverlay = document.getElementById("drag-overlay");
+      dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        dragOverlay.classList.remove("hidden");
+      });
+      dropzone.addEventListener("dragleave", (e) => {
+        if (!dropzone.contains(e.relatedTarget)) dragOverlay.classList.add("hidden");
+      });
+      dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        dragOverlay.classList.add("hidden");
+        if (e.dataTransfer && e.dataTransfer.files) {
+          handleShapefileUpload(e.dataTransfer.files);
+        }
+      });
+
+      // Attribute Column Mapper Modal
+      document.getElementById("btn-field-mapper").addEventListener("click", () => {
+        document.getElementById("modal-field-mapper").classList.remove("hidden");
+      });
+      document.getElementById("btn-close-mapper").addEventListener("click", () => {
+        document.getElementById("modal-field-mapper").classList.add("hidden");
+      });
+      document.getElementById("btn-apply-mapper").addEventListener("click", () => {
+        const selMfi = document.getElementById("select-col-mfi");
+        const selId = document.getElementById("select-col-id");
+        if (selMfi) state.colMfi = selMfi.value;
+        if (selId) state.colId = selId.value;
+        state.colKec = document.getElementById("select-col-kec").value;
+        state.colKab = document.getElementById("select-col-kab").value;
+        document.getElementById("modal-field-mapper").classList.add("hidden");
+        renderGeoJsonLayers(false);
+        renderOutput9Cards();
+        showToast("Kolom atribut SHP diperbarui", "success");
+      });
+
+      // Left GIS Collapsible Sidebar & Zoom Controls
+      document.getElementById("btn-toggle-gis-sidebar").addEventListener("click", () => {
+        state.gisSidebarExpanded = !state.gisSidebarExpanded;
+        document.querySelectorAll(".gis-sidebar-label").forEach(el => {
+          el.classList.toggle("hidden", !state.gisSidebarExpanded);
+        });
+      });
+
+      document.getElementById("btn-sidebar-region").addEventListener("click", () => {
+        if (!state.gisSidebarExpanded) {
+          state.gisSidebarExpanded = true;
+          document.querySelectorAll(".gis-sidebar-label").forEach(el => el.classList.remove("hidden"));
+        }
+        document.getElementById("filter-kabupaten").focus();
+      });
+
+      document.getElementById("filter-kabupaten").addEventListener("change", (e) => {
+        state.filterKab = e.target.value;
+        const labelEl = document.getElementById("sidebar-region-text");
+        if (labelEl) {
+          labelEl.textContent = state.filterKab === "ALL" ? "Semua Prov. Banten" : (REGION_SHORT_NAMES[state.filterKab] || state.filterKab);
+        }
+        renderGeoJsonLayers(true);
+      });
+
+      document.querySelectorAll(".gis-tool-btn").forEach(btn => {
+        btn.addEventListener("click", () => setActiveTool(btn.dataset.tool));
+      });
+
+      document.getElementById("btn-toggle-kab-border").addEventListener("click", (e) => {
+        state.showKabBorder = !state.showKabBorder;
+        e.currentTarget.className = state.showKabBorder
+          ? "gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl bg-slate-800 text-white hover:bg-slate-700 transition cursor-pointer"
+          : "gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer";
+        e.currentTarget.title = `Batas Kabupaten/Kota: ${state.showKabBorder ? "ON" : "OFF"}`;
+        const txt = document.getElementById("sidebar-border-text");
+        if (txt) txt.textContent = `Batas Kab: ${state.showKabBorder ? "ON" : "OFF"}`;
+        renderGeoJsonLayers(false);
+      });
+
+      document.getElementById("btn-toggle-labels").addEventListener("click", (e) => {
+        state.showLabels = !state.showLabels;
+        e.currentTarget.className = state.showLabels
+          ? "gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl bg-slate-800 text-white hover:bg-slate-700 transition cursor-pointer"
+          : "gis-sidebar-item flex items-center gap-2.5 p-2 rounded-xl text-slate-700 hover:bg-slate-100 transition cursor-pointer";
+        e.currentTarget.title = `Label Nama Kecamatan: ${state.showLabels ? "ON" : "OFF"}`;
+        const txt = document.getElementById("sidebar-label-text");
+        if (txt) txt.textContent = `Label: ${state.showLabels ? "ON" : "OFF"}`;
+        renderGeoJsonLayers(false);
+      });
+
+      document.getElementById("btn-zoom-in").addEventListener("click", () => {
+        if (state.zoomLocked) {
+          showToast("Zoom sedang terkunci", "warn");
+          return;
+        }
+        if (map) map.zoomIn();
+      });
+
+      document.getElementById("btn-zoom-out").addEventListener("click", () => {
+        if (state.zoomLocked) {
+          showToast("Zoom sedang terkunci", "warn");
+          return;
+        }
+        if (map) map.zoomOut();
+      });
+
+      document.getElementById("btn-lock-zoom").addEventListener("click", () => {
+        setZoomLocked(!state.zoomLocked);
+      });
+
+      document.getElementById("btn-fit-bounds").addEventListener("click", () => {
+        if (state.zoomLocked) {
+          showToast("Buka kunci zoom terlebih dahulu untuk Zoom Fit", "warn");
+          return;
+        }
+        if (kecGeoJsonLayer && kecGeoJsonLayer.getBounds().isValid()) {
+          map.invalidateSize(false);
+          map.fitBounds(kecGeoJsonLayer.getBounds(), { padding: [24, 24], animate: false });
+        }
+      });
+
+      // Period Tabs & Cuaca Umum Controls
+      document.querySelectorAll(".period-tab").forEach(tab => {
+        tab.addEventListener("click", () => {
+          state.activePeriod = tab.dataset.period;
+          syncBaselineControlUI();
+          renderGeoJsonLayers(false);
+        });
+      });
+
+      document.getElementById("btn-baseline-mode-uniform").addEventListener("click", () => {
+        state.baselineMode[state.activePeriod] = "uniform";
+        syncBaselineControlUI();
+        updateAllPeriodSummaries();
+        renderOutput9Cards();
+      });
+
+      document.getElementById("btn-baseline-mode-perkab").addEventListener("click", () => {
+        state.baselineMode[state.activePeriod] = "perkab";
+        syncBaselineControlUI();
+        updateAllPeriodSummaries();
+        renderOutput9Cards();
+      });
+
+      document.getElementById("select-baseline").addEventListener("change", (e) => {
+        state.baselines[state.activePeriod] = e.target.value;
+        if (state.baselineMode[state.activePeriod] === "perkab") {
+          renderPerKabBaselineControls();
+        }
+        updateAllPeriodSummaries();
+        renderOutput9Cards();
+      });
+
+      document.getElementById("btn-fill-perkab-from-banten").addEventListener("click", () => {
+        const base = state.baselines[state.activePeriod];
+        for (const kab of KAB_KOTA_LIST) {
+          state.perKabBaselines[state.activePeriod][kab] = base;
+        }
+        renderPerKabBaselineControls();
+        renderOutput9Cards();
+        showToast("Semua Kab/Kota disamakan dengan cuaca umum Banten", "info");
+      });
+
+      document.getElementById("btn-copy-prev-period").addEventListener("click", () => {
+        const prev = PERIOD_META[state.activePeriod].prev;
+        if (!prev) {
+          showToast("Pagi hari adalah periode pertama", "warn");
+          return;
+        }
+        state.assignments[state.activePeriod] = { ...state.assignments[prev] };
+        syncAutoRainWarningsFromMap();
+        renderGeoJsonLayers(false);
+        showToast(`Data peta disalin dari periode ${PERIOD_META[prev].label}`, "success");
+      });
+
+      document.getElementById("btn-clear-period").addEventListener("click", () => {
+        state.assignments[state.activePeriod] = {};
+        syncAutoRainWarningsFromMap();
+        renderGeoJsonLayers(false);
+        showToast(`Periode ${PERIOD_META[state.activePeriod].label} direset`, "info");
+      });
+
+      // Menu 2 Metadata & Bulk Sync
+      const dateInput = document.getElementById("input-date");
+      const dateDisplayInput = document.getElementById("input-date-display");
+      const openPickerBtn = document.getElementById("btn-open-date-picker");
+
+      dateInput.value = state.dateStr;
+      if (dateDisplayInput) dateDisplayInput.value = isoToSlashDDMMYYYY(state.dateStr);
+
+      if (openPickerBtn) {
+        openPickerBtn.addEventListener("click", () => {
+          if (typeof dateInput.showPicker === "function") {
+            dateInput.showPicker();
+          } else {
+            dateInput.click();
+          }
+        });
+      }
+
+      dateInput.addEventListener("change", (e) => {
+        if (!e.target.value) return;
+        state.dateStr = e.target.value;
+        if (dateDisplayInput) dateDisplayInput.value = isoToSlashDDMMYYYY(state.dateStr);
+        renderOutput9Cards();
+      });
+
+      if (dateDisplayInput) {
+        dateDisplayInput.addEventListener("change", (e) => {
+          const parsedIso = slashDDMMYYYYToIso(e.target.value);
+          if (parsedIso) {
+            state.dateStr = parsedIso;
+            dateInput.value = parsedIso;
+            e.target.value = isoToSlashDDMMYYYY(parsedIso);
+            renderOutput9Cards();
+          } else {
+            e.target.value = isoToSlashDDMMYYYY(state.dateStr);
+            showToast("Format tanggal harus DD/MM/YYYY (contoh: 01/12/2026)", "warn");
+          }
+        });
+      }
+
+      const timeInput = document.getElementById("input-time");
+      timeInput.addEventListener("input", (e) => {
+        state.timeStr = e.target.value;
+        renderOutput9Cards();
+      });
+      document.getElementById("preset-time").addEventListener("change", (e) => {
+        state.timeStr = e.target.value;
+        timeInput.value = e.target.value;
+        renderOutput9Cards();
+      });
+
+      document.getElementById("btn-sync-row0-to-all").addEventListener("click", () => {
+        const bantenParam = state.regionParams["ALL"];
+        for (const kab of KAB_KOTA_LIST) {
+          const target = state.regionParams[kab];
+          target.tempMin = bantenParam.tempMin;
+          target.tempMax = bantenParam.tempMax;
+          target.rhMin = bantenParam.rhMin;
+          target.rhMax = bantenParam.rhMax;
+          target.windMin = bantenParam.windMin;
+          target.windMax = bantenParam.windMax;
+          target.windDirFrom = bantenParam.windDirFrom;
+          target.windDirTo = bantenParam.windDirTo;
+
+          target.warnStrongWind = regionHasStrongWind(kab);
+          target.warningText = preserveEditedWarningLines(kab, target.warnRainLightning, target.warnStrongWind, getRegionActiveWaveWarnings(kab));
+        }
+        recalculateBantenParamsFromKabs(false);
+        renderParamsTable();
+        renderOutput9Cards();
+        showToast("Suhu, kelembapan & angin Banten disalin ke 8 Kab/Kota!", "success");
+      });
+
+      document.getElementById("btn-toggle-menu2-preview").addEventListener("click", (e) => {
+        state.showMenu2MapPreview = !state.showMenu2MapPreview;
+        e.currentTarget.className = state.showMenu2MapPreview
+          ? "px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white border border-sky-700 text-xs font-bold shadow-xs transition cursor-pointer flex items-center gap-1.5"
+          : "px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-bold transition cursor-pointer flex items-center gap-1.5";
+        renderMenu2MapPreviews();
+      });
+
+      // Menu 3 Output Controls
+      document.getElementById("btn-toggle-siang-label").addEventListener("click", (e) => {
+        state.siangLabelMode = state.siangLabelMode === "siang" ? "siang_sore" : "siang";
+        e.currentTarget.textContent = state.siangLabelMode === "siang"
+          ? "Label Siang: Siang Hari"
+          : "Label Siang: Siang/Sore Hari";
+        syncBaselineControlUI();
+        renderOutput9Cards();
+      });
+
+      document.getElementById("btn-toggle-banten-fmt").addEventListener("click", (e) => {
+        const order = ["pilihan", "perkab", "semua"];
+        const labels = {
+          pilihan: "Format Banten: Kecamatan Pilihan",
+          perkab: "Format Banten: Per Kab/Kota",
+          semua: "Format Banten: Semua Kecamatan"
+        };
+        const nextIdx = (order.indexOf(state.bantenFormatMode) + 1) % order.length;
+        state.bantenFormatMode = order[nextIdx];
+        e.currentTarget.textContent = labels[state.bantenFormatMode];
+        renderOutput9Cards();
+      });
+
+      document.getElementById("btn-download-docx-all").addEventListener("click", () => {
+        downloadAll9DocxFiles();
+      });
+
+      document.getElementById("btn-download-csv-kec").addEventListener("click", () => {
+        downloadKecamatanCsv();
+      });
+
+      document.getElementById("btn-export-map-png").addEventListener("click", exportCleanShpMapToPng);
+    }
+
+    function exportCleanShpMapToPng() {
+      if (!state.geojson || !state.geojson.features || state.geojson.features.length === 0) {
+        showToast("Data poligon peta belum tersedia.", "warn");
+        return;
+      }
+
+      const features = state.geojson.features.filter(f => {
+        if (state.filterKab === "ALL") return true;
+        return getFeatureKabName(f) === state.filterKab;
+      });
+
+      if (features.length === 0) {
+        showToast("Tidak ada poligon pada wilayah terpilih.", "warn");
+        return;
+      }
+
+      // Compute geographic bounding box
+      let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity;
+      function scanCoords(coords) {
+        if (typeof coords[0] === "number") {
+          const [lng, lat] = coords;
+          if (lng < minLng) minLng = lng;
+          if (lng > maxLng) maxLng = lng;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+        } else {
+          for (const c of coords) scanCoords(c);
+        }
+      }
+      for (const f of features) {
+        if (f.geometry && f.geometry.coordinates) scanCoords(f.geometry.coordinates);
+      }
+
+      if (!isFinite(minLng) || !isFinite(minLat)) {
+        showToast("Koordinat poligon tidak valid.", "warn");
+        return;
+      }
+
+      // Aspect-corrected equirectangular projection at Banten's latitude (~ -6.35 deg)
+      const midLatRad = ((minLat + maxLat) / 2) * (Math.PI / 180);
+      const cosLat = Math.cos(midLatRad);
+      const geoW = Math.max((maxLng - minLng) * cosLat, 1e-6);
+      const geoH = Math.max(maxLat - minLat, 1e-6);
+
+      const targetLongSide = 2200;
+      const padding = 48;
+      let drawW, drawH;
+      if (geoW >= geoH) {
+        drawW = targetLongSide;
+        drawH = Math.round(targetLongSide * (geoH / geoW));
+      } else {
+        drawH = targetLongSide;
+        drawW = Math.round(targetLongSide * (geoW / geoH));
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = drawW + padding * 2;
+      canvas.height = drawH + padding * 2;
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      function projectPoint([lng, lat]) {
+        const x = padding + (((lng - minLng) * cosLat) / geoW) * drawW;
+        const y = padding + ((maxLat - lat) / geoH) * drawH;
+        return [x, y];
+      }
+
+      function tracePolygonRings(rings) {
+        for (const ring of rings) {
+          if (!ring || ring.length === 0) continue;
+          const [x0, y0] = projectPoint(ring[0]);
+          ctx.moveTo(x0, y0);
+          for (let i = 1; i < ring.length; i++) {
+            const [xi, yi] = projectPoint(ring[i]);
+            ctx.lineTo(xi, yi);
+          }
+          ctx.closePath();
+        }
+      }
+
+      // Draw each kecamatan polygon with its assigned weather color (pure vector, no basemap/UI)
+      const pMap = state.assignments[state.activePeriod] || {};
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+
+      for (const f of features) {
+        const geom = f.geometry;
+        if (!geom) continue;
+        const uid = f.properties._uid;
+        const assigned = pMap[uid];
+        const brush = assigned ? getBrushById(assigned) : null;
+
+        ctx.beginPath();
+        if (geom.type === "Polygon") {
+          tracePolygonRings(geom.coordinates);
+        } else if (geom.type === "MultiPolygon") {
+          for (const poly of geom.coordinates) {
+            tracePolygonRings(poly);
+          }
+        }
+
+        ctx.fillStyle = brush ? brush.color : "#ffffff";
+        ctx.fill("evenodd");
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
+
+      // Overlay crisp Kabupaten/Kota outer boundary lines if enabled
+      if (state.showKabBorder) {
+        const boundaryGeo = buildKabupatenBoundaryGeoJSON({ type: "FeatureCollection", features });
+        const lines = boundaryGeo?.geometry?.coordinates || [];
+        ctx.beginPath();
+        for (const seg of lines) {
+          if (!seg || seg.length < 2) continue;
+          const [x0, y0] = projectPoint(seg[0]);
+          const [x1, y1] = projectPoint(seg[1]);
+          ctx.moveTo(x0, y0);
+          ctx.lineTo(x1, y1);
+        }
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 3.2;
+        ctx.stroke();
+      }
+
+      const datePrefix = formatDDMMYYYY(state.dateStr);
+      const periodSlug = PERIOD_META[state.activePeriod].short.replace(/[^a-zA-Z0-9]/g, "_");
+      const regionSlug = state.filterKab === "ALL" ? "Provinsi_Banten" : state.filterKab.replace(/\s+/g, "_");
+      const filename = `${datePrefix}_Peta_${regionSlug}_${periodSlug}.png`;
+
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showToast("Gagal membuat file PNG.", "warn");
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`PNG diunduh: ${filename}`, "success");
+      }, "image/png");
+    }
+
+    /**
+     * ============================================================================
+     * 11. BOOTSTRAP ON WINDOW LOAD
+     * ============================================================================
+     */
+    window.addEventListener("DOMContentLoaded", async () => {
+      initMap();
+      bindEvents();
+      renderBrushDock();
+      setActiveTool("brush");
+      syncBaselineControlUI();
+
+      const cached = await loadShapefileFromIDB();
+      if (cached && cached.geojson && cached.geojson.features) {
+        state.geojson = cached.geojson;
+        state.colMfi = cached.colMfi || state.colMfi;
+        state.colId = cached.colId || state.colId;
+        state.colKec = cached.colKec || state.colKec;
+        state.colKab = cached.colKab || state.colKab;
+        detectAttributeColumns(state.geojson.features);
+        updateShpStatusBadge(true, `${cached.fileName || "Cache Lokal"} (${state.geojson.features.length} Poligon)`);
+      } else {
+        const hosted = await tryLoadHostedBoundaryFromRepo();
+        if (hosted && hosted.geojson && hosted.geojson.features) {
+          state.geojson = hosted.geojson;
+          await saveShapefileToIDB({
+            geojson: hosted.geojson,
+            colMfi: state.colMfi,
+            colId: state.colId,
+            colKec: state.colKec,
+            colKab: state.colKab,
+            fileName: hosted.fileName
+          });
+          updateShpStatusBadge(true, `GitHub: ${hosted.fileName} (${hosted.geojson.features.length} Poligon)`);
+        } else {
+          state.geojson = generateSchematicGeoJSON();
+          updateShpStatusBadge(false, "");
+        }
+      }
+
+      renderGeoJsonLayers(true);
+      renderWatersWaveGrid();
+      renderParamsTable();
+      renderOutput9Cards();
+    });
+  </script>
+</body>
+</html>
